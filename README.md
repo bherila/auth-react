@@ -24,6 +24,14 @@ The companion Laravel API package is
 - `PasskeySection`
 - `ApiCredentialsSection`
 
+Applications that sign people in through the identity provider
+([Auth Manager](https://github.com/bherila/auth-manager), with auth-laravel's relying-party
+sign-in) mount none of `LoginForm`, `SignupForm`, `PasswordResetRequestForm`,
+`ResetPasswordForm`, `TwoFactorForm`, `ChangePasswordForm` or `PasskeySection`. People sign up,
+sign in, reset their password, manage passkeys and redeem invite codes at the provider; the
+provider itself mounts `PasskeySection` and uses the passkey helpers. The credential forms stay
+for an application that keeps credentials of its own.
+
 ## Relying-party helpers
 
 `relyingApplicationsFrom(value)` validates the sibling-application list an identity provider
@@ -110,7 +118,7 @@ export function LoginPage() {
 
 ## Custom Signup Fields
 
-`SignupForm` is field-driven so apps can keep app-specific registration concepts, such as invite codes or policy checkboxes, while reusing the shared auth form behavior.
+`SignupForm` is field-driven so an app that runs its own sign-up can keep app-specific registration concepts, such as invite codes or policy checkboxes, while reusing the shared auth form behavior. An app that signs in through the identity provider sends people to the provider's sign-up page instead, and its invite codes are the provider's.
 
 ```tsx
 <SignupForm
@@ -122,7 +130,7 @@ export function LoginPage() {
     { name: 'email', label: 'Email', type: 'email', required: true, autoComplete: 'email' },
     { name: 'password', label: 'Password', type: 'password', required: true, minLength: 8, autoComplete: 'new-password' },
     { name: 'password_confirmation', label: 'Confirm Password', type: 'password', required: true, minLength: 8, autoComplete: 'new-password' },
-    { name: 'invite_code', label: 'Season Invite Code', required: true },
+    { name: 'invite_code', label: 'Invite Code', required: true },
     { name: 'agreement', label: 'I agree to keep this program confidential.', type: 'checkbox', required: true },
   ]}
 />
