@@ -2649,4 +2649,200 @@ function refusalMessage(status, payload) {
 	if (status === 404) return "That credential no longer exists, or creating credentials is unavailable right now.";
 	return "That action could not be completed.";
 }
-export { ApiCredentialsSection, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, ScopePicker, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };
+// src/auth-browser-help.tsx
+const AUTOMATED_AGENTS = /HeadlessChrome|PhantomJS|Prerender|Google-Safety|BingPreview|Barracuda|Mimecast|Proofpoint|SkypeUriPreview/i;
+const IN_APP_BROWSERS = [
+	[/FBAN\/Messenger|MessengerForiOS|MessengerLite/, "Messenger"],
+	[/Instagram/, "Instagram"],
+	[/FBAN|FBAV|FB_IAB|FBIOS/, "Facebook"],
+	[/LinkedInApp/, "LinkedIn"],
+	[/Snapchat/, "Snapchat"],
+	[/Pinterest/, "Pinterest"],
+	[/musical_ly|BytedanceWebview|TikTok/, "TikTok"],
+	[/MicroMessenger/, "WeChat"],
+	[/\bLine\//, "LINE"],
+	[/\bTwitter\b/, "X"],
+	[/\bGSA\//, "Google"],
+	[/Android.*;\s?wv\)/, void 0]
+];
+const IOS_WEBVIEW = /(?:iPhone|iPod|iPad).*AppleWebKit(?!.*Safari\/)/;
+/** Read the current browser's environment. Returns `{}` during server rendering. */
+function readAuthBrowserEnvironment() {
+	if (typeof window === "undefined" || typeof navigator === "undefined") return {};
+	const environment = {
+		userAgent: navigator.userAgent,
+		webdriver: navigator.webdriver === true,
+		cookieEnabled: navigator.cookieEnabled
+	};
+	try {
+		environment.framed = window.self !== window.top;
+	} catch {
+		environment.framed = true;
+	}
+	environment.cookiesWritable = probeCookies();
+	try {
+		environment.standalone = navigator.standalone === true || typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches;
+	} catch {
+		environment.standalone = false;
+	}
+	try {
+		const key = "__bwh_auth_storage_probe";
+		window.localStorage.setItem(key, "1");
+		window.localStorage.removeItem(key);
+		environment.storageAvailable = true;
+	} catch {
+		environment.storageAvailable = false;
+	}
+	return environment;
+}
+function probeCookies() {
+	if (typeof document === "undefined") return true;
+	const name = "__bwh_auth_cookie_probe";
+	const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+	try {
+		document.cookie = `${name}=1; path=/; SameSite=Lax${secure}`;
+		const written = document.cookie.split(";").some((part) => part.trim() === `${name}=1`);
+		document.cookie = `${name}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secure}`;
+		return written;
+	} catch {
+		return false;
+	}
+}
+/** Name the conditions in `environment` that are likely to break sign-in, most fundamental first. */
+function detectAuthBrowserIssues(environment = readAuthBrowserEnvironment()) {
+	const issues = [];
+	const userAgent = environment.userAgent ?? "";
+	if (environment.webdriver === true || AUTOMATED_AGENTS.test(userAgent)) issues.push({ kind: "automated" });
+	if (environment.framed === true) issues.push({ kind: "framed" });
+	const inApp = IN_APP_BROWSERS.find(([pattern]) => pattern.test(userAgent));
+	if (inApp) issues.push(inApp[1] === void 0 ? { kind: "in-app-browser" } : {
+		kind: "in-app-browser",
+		app: inApp[1]
+	});
+	else if (environment.standalone !== true && IOS_WEBVIEW.test(userAgent)) issues.push({ kind: "in-app-browser" });
+	if (environment.cookieEnabled === false || environment.cookiesWritable === false) issues.push({ kind: "cookies-disabled" });
+	if (environment.storageAvailable === false) issues.push({ kind: "storage-unavailable" });
+	return issues;
+}
+function defaultCopy(issue) {
+	switch (issue.kind) {
+		case "automated": return {
+			title: "This page was opened automatically",
+			body: "Email security scanners and link previews can open sign-in links before you do, which may use them up. If your link no longer works, request a new one and open it yourself."
+		};
+		case "framed": return {
+			title: "This page is shown inside another page",
+			body: "Signing in may not work in a preview or embedded view. Open this page in its own browser tab."
+		};
+		case "in-app-browser": return {
+			title: issue.app ? `You are using ${issue.app}'s built-in browser` : "You are using an in-app browser",
+			body: "Signing in may not work here, and you may not stay signed in. Open this page in your usual browser: use the app's menu and choose to open in the browser, or copy the link and paste it there."
+		};
+		case "cookies-disabled": return {
+			title: "Cookies are blocked",
+			body: "Signing in needs cookies for this site. Allow cookies in your browser settings, then reload this page."
+		};
+		case "storage-unavailable": return {
+			title: "This browser is blocking site storage",
+			body: "Some sign-in steps may not work in a private or restricted window. If you have trouble, try a regular browser window."
+		};
+	}
+}
+/**
+* Guidance for browsers and contexts that commonly break sign-in links and flows.
+*
+* Detection runs after mount, so server rendering and the first client render show
+* nothing and hydrate identically. Nothing renders when no issue applies.
+*/
+function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore = [], messages = {}, url, className, onDetect }) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	const { Button, Alert } = components;
+	const [detected, setDetected] = React.useState([]);
+	const [copyState, setCopyState] = React.useState("idle");
+	const onDetectRef = React.useRef(onDetect);
+	onDetectRef.current = onDetect;
+	const environmentKey = environment ? JSON.stringify(environment) : "";
+	React.useEffect(() => {
+		if (givenIssues !== void 0) return;
+		const found = detectAuthBrowserIssues(environment ?? readAuthBrowserEnvironment());
+		setDetected(found);
+		onDetectRef.current?.(found);
+	}, [givenIssues === void 0, environmentKey]);
+	const shown = (givenIssues ?? detected).filter((issue) => !ignore.includes(issue.kind));
+	if (shown.length === 0) return null;
+	function targetUrl() {
+		return url ?? (typeof window !== "undefined" ? window.location.href : "");
+	}
+	async function copyLink() {
+		try {
+			await navigator.clipboard.writeText(targetUrl());
+			setCopyState("copied");
+		} catch {
+			setCopyState("failed");
+		}
+	}
+	function action(issue) {
+		switch (issue.kind) {
+			case "framed": return /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => window.open(targetUrl(), "_blank", "noopener,noreferrer"),
+				children: "Open in a new tab"
+			});
+			case "in-app-browser": return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => void copyLink(),
+				children: copyState === "copied" ? "Link copied" : "Copy link"
+			}), copyState === "failed" ? /* @__PURE__ */ jsx("p", {
+				className: "text-sm",
+				children: "Copying was blocked. Copy the address from the address bar instead."
+			}) : null] });
+			case "cookies-disabled": return /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => window.location.reload(),
+				children: "Reload"
+			});
+			default: return null;
+		}
+	}
+	return /* @__PURE__ */ jsx("div", {
+		className: className ?? "space-y-3",
+		"data-auth-browser-help": "",
+		children: shown.map((issue) => {
+			const fallback = defaultCopy(issue);
+			const override = messages[issue.kind];
+			const copy = {
+				title: override?.title ?? fallback.title,
+				body: override?.body ?? fallback.body
+			};
+			const content = /* @__PURE__ */ jsxs("div", {
+				className: "space-y-2",
+				children: [
+					/* @__PURE__ */ jsx("p", {
+						className: "font-medium",
+						children: copy.title
+					}),
+					/* @__PURE__ */ jsx("p", {
+						className: "text-sm",
+						children: copy.body
+					}),
+					action(issue)
+				]
+			});
+			return Alert ? /* @__PURE__ */ jsx(Alert, {
+				"data-issue": issue.kind,
+				children: content
+			}, issue.kind) : /* @__PURE__ */ jsx("div", {
+				role: "status",
+				"data-issue": issue.kind,
+				children: content
+			}, issue.kind);
+		})
+	});
+}
+export { ApiCredentialsSection, AuthBrowserHelp, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, ScopePicker, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, detectAuthBrowserIssues, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, readAuthBrowserEnvironment, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };

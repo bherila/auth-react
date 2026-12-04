@@ -532,4 +532,70 @@ export interface ApiCredentialsSectionProps {
 export declare function ApiCredentialsSection({ indexUrl, components, links, csrfToken, request, onSuccess, onError, layout }: ApiCredentialsSectionProps): React.JSX.Element;
 /** PT4H → "4 hours", P30D → "30 days", P1Y → "1 year". Unknown shapes are shown as given. */
 export declare function describeDuration(spec: string): string;
+/**
+ * Conditions that commonly break sign-in links and flows.
+ *
+ * - `automated`: an automated or headless browser, as used by email security scanners and
+ *   link previews that open a link before the person does.
+ * - `framed`: the page is inside a frame, e.g. an email client's preview pane.
+ * - `in-app-browser`: an embedded webview inside another app, which keeps its own cookies
+ *   and often cannot complete passkey or redirect-based sign-in.
+ * - `cookies-disabled`: cookies cannot be set or read, so no session can be kept.
+ * - `storage-unavailable`: site storage is blocked (a restricted or read-only context).
+ */
+export type AuthBrowserIssueKind = 'automated' | 'framed' | 'in-app-browser' | 'cookies-disabled' | 'storage-unavailable';
+export interface AuthBrowserIssue {
+  kind: AuthBrowserIssueKind;
+  /** For `in-app-browser`: the host app, when recognised from the user agent. */
+  app?: string;
+}
+/** What detection reads. Every field is optional; a missing one is treated as "no problem". */
+export interface AuthBrowserEnvironment {
+  userAgent?: string;
+  /** `navigator.webdriver`. */
+  webdriver?: boolean;
+  /** The page is not the top-level browsing context. */
+  framed?: boolean;
+  /** `navigator.cookieEnabled`. */
+  cookieEnabled?: boolean;
+  /** A short-lived test cookie could be written and read back. */
+  cookiesWritable?: boolean;
+  /** `localStorage` could be written. */
+  storageAvailable?: boolean;
+  /** Running as an installed home-screen web app, whose iOS user agent also lacks a "Safari/" token. */
+  standalone?: boolean;
+}
+/** Read the current browser's environment. Returns `{}` during server rendering. */
+export declare function readAuthBrowserEnvironment(): AuthBrowserEnvironment;
+/** Name the conditions in `environment` that are likely to break sign-in, most fundamental first. */
+export declare function detectAuthBrowserIssues(environment?: AuthBrowserEnvironment): AuthBrowserIssue[];
+export interface AuthBrowserHelpCopy {
+  title?: React.ReactNode;
+  body?: React.ReactNode;
+}
+/** Only `Button` is required; an `Alert` is used when given, otherwise a `<div role="status">`. */
+export type AuthBrowserHelpComponents = Pick<AuthComponentSet, 'Button'> & Partial<Pick<AuthComponentSet, 'Alert'>>;
+export interface AuthBrowserHelpProps {
+  components: AuthBrowserHelpComponents;
+  /** Show these instead of detecting, e.g. from a server-side user-agent check. */
+  issues?: AuthBrowserIssue[];
+  /** Detect from this environment instead of the live browser. */
+  environment?: AuthBrowserEnvironment;
+  /** Kinds never to show. */
+  ignore?: AuthBrowserIssueKind[];
+  /** Replace the title and/or body for a kind. */
+  messages?: Partial<Record<AuthBrowserIssueKind, AuthBrowserHelpCopy>>;
+  /** The address offered by "Copy link" and "Open in a new tab". Defaults to the current page. */
+  url?: string;
+  className?: string;
+  /** Called once detection has run (also with an empty list), e.g. to hold back an auto-submit. */
+  onDetect?: (issues: AuthBrowserIssue[]) => void;
+}
+/**
+ * Guidance for browsers and contexts that commonly break sign-in links and flows.
+ *
+ * Detection runs after mount, so server rendering and the first client render show
+ * nothing and hydrate identically. Nothing renders when no issue applies.
+ */
+export declare function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore, messages, url, className, onDetect }: AuthBrowserHelpProps): React.JSX.Element | null;
 export {};
