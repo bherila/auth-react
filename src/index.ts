@@ -9,3 +9,4 @@ export * from './api-credentials-section';
 export * from './scope-picker';
 export * from './scope-selection';
 export * from './auth-browser-help';
+export * from './sign-in-history';

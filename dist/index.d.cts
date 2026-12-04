@@ -598,4 +598,82 @@ export interface AuthBrowserHelpProps {
  * nothing and hydrate identically. Nothing renders when no issue applies.
  */
 export declare function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore, messages, url, className, onDetect }: AuthBrowserHelpProps): React.JSX.Element | null;
+/** Events auth-laravel's audit logger records (`BWH\Auth\Models\AuthAuditLog::EVENT_*`). */
+export type AuthAuditEvent = 'login_succeeded' | 'login_failed' | 'login_blocked' | 'logged_out' | 'two_factor_challenge_created' | 'two_factor_succeeded' | 'two_factor_failed' | 'two_factor_reported_suspicious' | 'passkey_registered' | 'passkey_deleted' | 'passkey_login_succeeded' | 'passkey_login_failed' | 'password_reset_requested' | 'password_reset_completed' | 'password_changed';
+/** One row of `GET /api/auth/audit-log`: an `auth_audit_log` record as the server serialises it. */
+export interface AuthAuditLogEntry {
+  id: number;
+  user_id: number | null;
+  acting_user_id: number | null;
+  email: string | null;
+  /** A known `AuthAuditEvent`, or an event an application records itself. */
+  event: AuthAuditEvent | (string & {});
+  /** `password`, `passkey`, `two_factor`, another method an application records, or `null`. */
+  auth_method: string | null;
+  succeeded: boolean;
+  reason: string | null;
+  /** Text form (IPv4 or IPv6); the server stores it as binary and converts it back. */
+  ip_address: string | null;
+  user_agent: string | null;
+  session_id: string | null;
+  is_suspicious: boolean;
+  metadata: Record<string, unknown> | null;
+  /** ISO-8601 timestamps. */
+  created_at: string | null;
+  updated_at: string | null;
+  /** Not sent by auth-laravel; shown when an application adds a location to each row. */
+  location?: string | null;
+}
+/** The Laravel length-aware paginator body the endpoint returns. */
+export interface AuthAuditLogPage {
+  current_page: number;
+  data: AuthAuditLogEntry[];
+  last_page: number;
+  per_page: number;
+  total: number;
+  from: number | null;
+  to: number | null;
+  next_page_url: string | null;
+  prev_page_url: string | null;
+}
+/** The events `SignInHistory` shows by default: sign-in attempts and their second factor. */
+export declare const SIGN_IN_AUDIT_EVENTS: readonly AuthAuditEvent[];
+/**
+ * Validate an audit-log response into a page that is safe to render, or `null` if it is not one.
+ * Malformed rows are dropped rather than failing the whole page.
+ */
+export declare function parseAuthAuditLogPage(payload: unknown): AuthAuditLogPage | null;
+/**
+ * Performs one GET in place of the built-in `fetch`, e.g. through the app's own HTTP client.
+ * Resolve with the parsed paginator body as `payload`, or with `{ ok: false, status, message }`.
+ */
+export type SignInHistoryRequest = (url: string) => Promise<ApiCredentialRequestResult>;
+/** Only `Button` is required. `Alert` (errors) and `Badge` (result and flag labels) fall back to native elements. */
+export type SignInHistoryComponents = Pick<AuthComponentSet, 'Button'> & Partial<Pick<AuthComponentSet, 'Alert' | 'Badge'>>;
+export interface SignInHistoryProps {
+  components: SignInHistoryComponents;
+  /** The audit-log endpoint. Defaults to auth-laravel's `/api/auth/audit-log`. */
+  url?: string;
+  /** Rows per request, 1 to 100 (the server's limit). Defaults to 20. */
+  perPage?: number;
+  /** Events to show. Defaults to `SIGN_IN_AUDIT_EVENTS`; `'all'` shows every recorded event. */
+  events?: readonly string[] | 'all';
+  /** Replaces the built-in `fetch`. */
+  request?: SignInHistoryRequest;
+  /** Formats `created_at`. Defaults to the browser's locale date and time. */
+  formatTime?: (iso: string) => string;
+  eventLabels?: Partial<Record<string, React.ReactNode>>;
+  methodLabels?: Partial<Record<string, React.ReactNode>>;
+  emptyMessage?: React.ReactNode;
+  /** Accessible name for the table. */
+  label?: string;
+  className?: string;
+  onError?: (message: string) => void;
+}
+/**
+ * The signed-in person's recent sign-in activity, read from auth-laravel's audit-log
+ * endpoint (`GET /api/auth/audit-log`, enabled by `bherila-auth.audit.routes_enabled`,
+ * session-authenticated). Newest first, with "Load more" for older pages.
+ */
+export declare function SignInHistory({ components, url, perPage, events, request, formatTime, eventLabels, methodLabels, emptyMessage, label, className, onError }: SignInHistoryProps): React.JSX.Element;
 export {};

@@ -2868,6 +2868,312 @@ function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore 
 		})
 	});
 }
+// src/sign-in-history.tsx
+/** The events `SignInHistory` shows by default: sign-in attempts and their second factor. */
+const SIGN_IN_AUDIT_EVENTS = [
+	"login_succeeded",
+	"login_failed",
+	"login_blocked",
+	"passkey_login_succeeded",
+	"passkey_login_failed",
+	"two_factor_succeeded",
+	"two_factor_failed",
+	"two_factor_reported_suspicious"
+];
+const DEFAULT_EVENT_LABELS = {
+	login_succeeded: "Signed in",
+	login_failed: "Sign-in failed",
+	login_blocked: "Sign-in blocked",
+	logged_out: "Signed out",
+	two_factor_challenge_created: "Verification code sent",
+	two_factor_succeeded: "Verification code accepted",
+	two_factor_failed: "Verification code rejected",
+	two_factor_reported_suspicious: "Reported as not me",
+	passkey_registered: "Passkey added",
+	passkey_deleted: "Passkey removed",
+	passkey_login_succeeded: "Signed in with a passkey",
+	passkey_login_failed: "Passkey sign-in failed",
+	password_reset_requested: "Password reset requested",
+	password_reset_completed: "Password reset",
+	password_changed: "Password changed"
+};
+const DEFAULT_METHOD_LABELS = {
+	password: "Password",
+	passkey: "Passkey",
+	two_factor: "Email code"
+};
+function isNullableString(value) {
+	return value === null || typeof value === "string";
+}
+function parseEntry(value) {
+	if (typeof value !== "object" || value === null) return null;
+	const row = value;
+	if (typeof row.id !== "number" || typeof row.event !== "string") return null;
+	const metadata = typeof row.metadata === "object" && row.metadata !== null && !Array.isArray(row.metadata) ? row.metadata : null;
+	const location = typeof row.location === "string" ? row.location : typeof metadata?.location === "string" ? metadata.location : null;
+	return {
+		id: row.id,
+		user_id: typeof row.user_id === "number" ? row.user_id : null,
+		acting_user_id: typeof row.acting_user_id === "number" ? row.acting_user_id : null,
+		email: isNullableString(row.email) ? row.email : null,
+		event: row.event,
+		auth_method: isNullableString(row.auth_method) ? row.auth_method : null,
+		succeeded: row.succeeded === true || row.succeeded === 1,
+		reason: isNullableString(row.reason) ? row.reason : null,
+		ip_address: isNullableString(row.ip_address) ? row.ip_address : null,
+		user_agent: isNullableString(row.user_agent) ? row.user_agent : null,
+		session_id: isNullableString(row.session_id) ? row.session_id : null,
+		is_suspicious: row.is_suspicious === true || row.is_suspicious === 1,
+		metadata,
+		created_at: isNullableString(row.created_at) ? row.created_at : null,
+		updated_at: isNullableString(row.updated_at) ? row.updated_at : null,
+		location
+	};
+}
+/**
+* Validate an audit-log response into a page that is safe to render, or `null` if it is not one.
+* Malformed rows are dropped rather than failing the whole page.
+*/
+function parseAuthAuditLogPage(payload) {
+	if (typeof payload !== "object" || payload === null || !Array.isArray(payload.data)) return null;
+	const page = payload;
+	const data = page.data.flatMap((row) => {
+		const entry = parseEntry(row);
+		return entry === null ? [] : [entry];
+	});
+	const number = (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+	const currentPage = number(page.current_page, 1);
+	return {
+		current_page: currentPage,
+		data,
+		last_page: number(page.last_page, currentPage),
+		per_page: number(page.per_page, data.length),
+		total: number(page.total, data.length),
+		from: typeof page.from === "number" ? page.from : null,
+		to: typeof page.to === "number" ? page.to : null,
+		next_page_url: typeof page.next_page_url === "string" ? page.next_page_url : null,
+		prev_page_url: typeof page.prev_page_url === "string" ? page.prev_page_url : null
+	};
+}
+function withQuery(url, params) {
+	const query = new URLSearchParams(params).toString();
+	const hashIndex = url.indexOf("#");
+	const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+	return `${base}${base.includes("?") ? "&" : "?"}${query}`;
+}
+function refusal(status, payload) {
+	if (status === 401 || status === 419) return "Your session has expired. Reload the page and sign in again.";
+	if (status === 404) return "Sign-in history is not available.";
+	if (status === 403) return "You do not have permission to view this sign-in history.";
+	const message = typeof payload === "object" && payload !== null ? payload.message : void 0;
+	return typeof message === "string" && message !== "" ? message : "Sign-in history could not be loaded.";
+}
+async function loadPage(url, request) {
+	const unreachable = "The server could not be reached. Check the connection and try again.";
+	let status;
+	let payload;
+	if (request) {
+		let result;
+		try {
+			result = await request(url);
+		} catch {
+			return {
+				ok: false,
+				message: unreachable
+			};
+		}
+		if (!result.ok) return {
+			ok: false,
+			message: result.message
+		};
+		status = result.status;
+		payload = result.payload;
+	} else {
+		let response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				credentials: "same-origin",
+				headers: {
+					Accept: "application/json",
+					"X-Requested-With": "XMLHttpRequest"
+				}
+			});
+		} catch {
+			return {
+				ok: false,
+				message: unreachable
+			};
+		}
+		status = response.status;
+		payload = await response.json().catch(() => null);
+		if (!response.ok) return {
+			ok: false,
+			message: refusal(status, payload)
+		};
+	}
+	const page = parseAuthAuditLogPage(payload);
+	return page === null ? {
+		ok: false,
+		message: "The server returned an unexpected response. Please try again."
+	} : {
+		ok: true,
+		page
+	};
+}
+function defaultFormatTime(iso) {
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+/**
+* The signed-in person's recent sign-in activity, read from auth-laravel's audit-log
+* endpoint (`GET /api/auth/audit-log`, enabled by `bherila-auth.audit.routes_enabled`,
+* session-authenticated). Newest first, with "Load more" for older pages.
+*/
+function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, events = SIGN_IN_AUDIT_EVENTS, request, formatTime = defaultFormatTime, eventLabels = {}, methodLabels = {}, emptyMessage = "No sign-in activity yet.", label = "Sign-in history", className, onError }) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	const { Button, Alert, Badge } = components;
+	const [rows, setRows] = react.useState([]);
+	const [page, setPage] = react.useState(null);
+	const [loading, setLoading] = react.useState(true);
+	const [error, setError] = react.useState(null);
+	const size = Math.min(Math.max(Math.trunc(perPage) || 20, 1), 100);
+	const generation = react.useRef(0);
+	const context = react.useRef({
+		request,
+		onError
+	});
+	context.current = {
+		request,
+		onError
+	};
+	const load = react.useCallback(async (pageNumber) => {
+		generation.current += 1;
+		const mine = generation.current;
+		setLoading(true);
+		setError(null);
+		const result = await loadPage(withQuery(url, {
+			per_page: String(size),
+			page: String(pageNumber)
+		}), context.current.request);
+		if (mine !== generation.current) return;
+		setLoading(false);
+		if (!result.ok) {
+			setError(result.message);
+			context.current.onError?.(result.message);
+			return;
+		}
+		setPage(result.page);
+		setRows((current) => {
+			if (pageNumber === 1) return result.page.data;
+			const seen = new Set(current.map((row) => row.id));
+			return [...current, ...result.page.data.filter((row) => !seen.has(row.id))];
+		});
+	}, [url, size]);
+	react.useEffect(() => {
+		setRows([]);
+		setPage(null);
+		load(1);
+		return () => {
+			generation.current += 1;
+		};
+	}, [load]);
+	const shown = events === "all" ? rows : rows.filter((row) => events.includes(row.event));
+	const showLocation = shown.some((row) => row.location);
+	const hasMore = page !== null && page.current_page < page.last_page;
+	const nextPage = page === null ? 1 : page.current_page + 1;
+	const tag = (text, kind) => Badge ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Badge, {
+		"data-kind": kind,
+		children: text
+	}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+		"data-kind": kind,
+		children: text
+	});
+	const errorView = error === null ? null : Alert ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Alert, { children: error }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		role: "alert",
+		children: error
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: className ?? "space-y-3",
+		children: [
+			page === null && loading ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				role: "status",
+				children: "Loading sign-in history..."
+			}) : null,
+			page !== null && shown.length === 0 && !hasMore ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: emptyMessage }) : null,
+			shown.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				className: "overflow-x-auto",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("table", {
+					className: "w-full text-sm",
+					"aria-label": label,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", { children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Time"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Activity"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Method"
+						}),
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "IP address"
+						}),
+						showLocation ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Location"
+						}) : null,
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Result"
+						})
+					] }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("tbody", { children: shown.map((row) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("tr", {
+						"data-event": row.event,
+						children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: row.created_at ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+								dateTime: row.created_at,
+								children: formatTime(row.created_at)
+							}) : "—" }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: eventLabels[row.event] ?? DEFAULT_EVENT_LABELS[row.event] ?? row.event }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: row.auth_method ? methodLabels[row.auth_method] ?? DEFAULT_METHOD_LABELS[row.auth_method] ?? row.auth_method : "—" }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: row.ip_address ?? "—" }),
+							showLocation ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: row.location ?? "—" }) : null,
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("td", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+								className: "inline-flex flex-wrap gap-1",
+								children: [row.event === "login_blocked" ? tag("Blocked", "blocked") : tag(row.succeeded ? "Succeeded" : "Failed", row.succeeded ? "succeeded" : "failed"), row.is_suspicious ? tag("Flagged", "suspicious") : null]
+							}) })
+						]
+					}, row.id)) })]
+				})
+			}) : null,
+			errorView,
+			error !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => void load(nextPage),
+				children: "Try again"
+			}) : hasMore ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				disabled: loading,
+				onClick: () => void load(nextPage),
+				children: loading ? "Loading..." : "Load more"
+			}) : null
+		]
+	});
+}
 exports.ApiCredentialsSection = ApiCredentialsSection;
 exports.AuthBrowserHelp = AuthBrowserHelp;
 exports.ChangePasswordForm = ChangePasswordForm;
@@ -2878,7 +3184,9 @@ exports.PasskeySection = PasskeySection;
 exports.PasswordConfirmationRequiredError = PasswordConfirmationRequiredError;
 exports.PasswordResetRequestForm = PasswordResetRequestForm;
 exports.ResetPasswordForm = ResetPasswordForm;
+exports.SIGN_IN_AUDIT_EVENTS = SIGN_IN_AUDIT_EVENTS;
 exports.ScopePicker = ScopePicker;
+exports.SignInHistory = SignInHistory;
 exports.SignupForm = SignupForm;
 exports.TwoFactorForm = TwoFactorForm;
 exports.arrayBufferToBase64url = arrayBufferToBase64url;
@@ -2895,6 +3203,7 @@ exports.inCatalogOrder = inCatalogOrder;
 exports.isAbortError = isAbortError;
 exports.isConditionalMediationAvailable = isConditionalMediationAvailable;
 exports.neededBy = neededBy;
+exports.parseAuthAuditLogPage = parseAuthAuditLogPage;
 exports.readAuthBrowserEnvironment = readAuthBrowserEnvironment;
 exports.registerPasskey = registerPasskey;
 exports.relyingApplicationsFrom = relyingApplicationsFrom;
