@@ -6,6 +6,12 @@ _Last reviewed: 2026-05-07 (package version 0.1.4). Re-review after changes to f
 
 `bwh-auth` provides shared headless React auth UI components and browser WebAuthn helpers for BWH applications.
 
+Applications that sign in through the identity provider don't mount the login, sign-up, reset,
+2FA, password-change or passkey-management components: those credentials live at the provider,
+which mounts `PasskeySection` and the passkey helpers itself. The threats below apply wherever the
+components are mounted: the provider's passkey management, and any application that keeps
+credentials of its own.
+
 Covered package capabilities:
 
 - Login form behavior, including explicit passkey login and WebAuthn conditional UI.
