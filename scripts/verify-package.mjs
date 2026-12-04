@@ -37,8 +37,11 @@ for (const peer of peers) {
     const baseline = join(directory, 'node_modules/bwh-auth-baseline');
     const readExports = (path, file) => declarationExports(readFileSync(join(path, file), 'utf8'));
     const baselineExports = readExports(baseline, 'dist/index.d.ts');
-    const additions = ['PasswordConfirmationRequiredError', 'confirmPasskey', 'confirmPasswordForPasskey'];
-    const expectedExports = [...baselineExports, ...additions].sort();
+    // Runtime values added since the baseline, then type-only exports added since it.
+    const additions = ['EmailCodeForm', 'PasswordConfirmationRequiredError', 'confirmPasskey', 'confirmPasswordForPasskey'];
+    const typeAdditions = ['type AuthFormMethod', 'type ChangePasswordFormProps', 'type EmailCodeFormActions', 'type EmailCodeFormCopy',
+      'type EmailCodeFormProps', 'type TwoFactorFormProps'];
+    const expectedExports = [...baselineExports, ...additions, ...typeAdditions].sort();
     assert.deepEqual(readExports(installed, 'dist/index.d.ts'), expectedExports);
     assert.deepEqual(readExports(installed, 'dist/index.d.cts'), expectedExports);
     const typeCompatibility = baselineExports.filter((name) => name.startsWith('type ')).map((entry) => {
@@ -67,7 +70,9 @@ assert.equal(esm.safeApplicationHref('javascript:alert(1)'), null);
 assert.equal(cjs.safeApplicationHref('javascript:alert(1)'), null);
 const components = { Button: 'button', Card: 'div', CardContent: 'div', CardDescription: 'p', CardHeader: 'header', CardTitle: 'h2', Input: 'input', Label: 'label' };
 for (const bundle of [esm, cjs]) {
-  for (const helper of ['confirmPasskey', 'confirmPasswordForPasskey']) assert.equal(typeof bundle[helper], 'function');
+  for (const helper of ['confirmPasskey', 'confirmPasswordForPasskey', 'EmailCodeForm']) assert.equal(typeof bundle[helper], 'function');
+  assert.match(renderToStaticMarkup(createElement(bundle.EmailCodeForm, { components, submitUrl: '/verify' })), /one-time-code/);
+  assert.match(renderToStaticMarkup(createElement(bundle.TwoFactorForm, { components, attemptToken: 'packed' })), /This was not me/);
   assert.ok(new bundle.PasswordConfirmationRequiredError() instanceof Error);
   await assert.rejects(bundle.confirmPasswordForPasskey({ password: 'synthetic', signal: AbortSignal.abort() }), { name: 'AbortError' });
   await assert.rejects(bundle.confirmPasskey({ signal: AbortSignal.abort() }), { name: 'AbortError' });

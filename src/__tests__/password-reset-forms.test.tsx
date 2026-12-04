@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { PasswordResetRequestForm, ResetPasswordForm } from '../forms';
+import { ChangePasswordForm, PasswordResetRequestForm, ResetPasswordForm } from '../forms';
 import type { AuthComponentSet } from '../types';
 
 const components: AuthComponentSet = {
@@ -99,4 +99,91 @@ it('deduplicates reset-link requests and releases loading state on transport fai
   fail(new Error('Offline'));
   await waitFor(() => expect(onError).toHaveBeenCalledWith('Offline'));
   expect(screen.getByRole('button', { name: 'Send Reset Link' })).toHaveProperty('disabled', false);
+});
+
+function statusResponse(body: Record<string, unknown>, status: number, headers: Record<string, string> = {}) {
+  return { ok: status < 400, status, headers: new Headers(headers), json: async () => body } as Response;
+}
+
+function requestResetLink() {
+  const email = screen.getByLabelText('Email');
+  fireEvent.change(email, { target: { value: 'person@example.test' } });
+  fireEvent.submit(email.closest('form')!);
+}
+
+it('hands a reset-request redirect to onRedirect after onSuccess, and refuses unsafe schemes', async () => {
+  const result = { success: true, redirect: 'https://id.example.test/recover?return=1' };
+  const request = vi.fn(async () => statusResponse(result, 200));
+  const onSuccess = vi.fn();
+  const onRedirect = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const { rerender } = render(<PasswordResetRequestForm components={components} onSuccess={onSuccess} onRedirect={onRedirect} />);
+  requestResetLink();
+  await waitFor(() => expect(onRedirect).toHaveBeenCalledWith('https://id.example.test/recover?return=1', result));
+  expect(onSuccess).toHaveBeenCalledWith(result);
+  expect(onSuccess.mock.invocationCallOrder[0]).toBeLessThan(onRedirect.mock.invocationCallOrder[0]!);
+
+  request.mockImplementation(async () => statusResponse({ success: true, redirect: 'javascript:alert(1)' }, 200));
+  rerender(<PasswordResetRequestForm components={components} onSuccess={onSuccess} onRedirect={onRedirect} />);
+  requestResetLink();
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2));
+  expect(onRedirect).toHaveBeenCalledOnce();
+});
+
+it('navigates to a reset-request redirect when no onRedirect is given', async () => {
+  const assign = vi.fn();
+  vi.stubGlobal('location', { ...window.location, href: 'https://app.example.test/forgot-password', assign });
+  vi.stubGlobal('fetch', vi.fn(async () => statusResponse({ redirect: '/recover-at-provider' }, 200)));
+  render(<PasswordResetRequestForm components={components} />);
+  requestResetLink();
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('https://app.example.test/recover-at-provider'));
+});
+
+it('explains a throttled reset request using Retry-After, with an overridable message', async () => {
+  const onError = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => statusResponse({ message: 'Too Many Attempts.' }, 429, { 'Retry-After': '45' })));
+  const { rerender } = render(<PasswordResetRequestForm components={components} onError={onError} />);
+  requestResetLink();
+  await waitFor(() => expect(onError).toHaveBeenLastCalledWith('Too many attempts. Please try again in 45 seconds.'));
+  rerender(<PasswordResetRequestForm components={components} onError={onError} rateLimitMessage={(seconds) => `Wait ${seconds}s.`} />);
+  requestResetLink();
+  await waitFor(() => expect(onError).toHaveBeenLastCalledWith('Wait 45s.'));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 429, headers: new Headers(), json: async () => { throw new SyntaxError('html'); } }) as unknown as Response));
+  rerender(<PasswordResetRequestForm components={components} onError={onError} />);
+  requestResetLink();
+  await waitFor(() => expect(onError).toHaveBeenLastCalledWith('Too many attempts. Please wait a moment and try again.'));
+});
+
+it('sends a password change with the configured method, once per submit', async () => {
+  let finish!: (result: Response) => void;
+  const request = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  const onSuccess = vi.fn();
+  vi.stubGlobal('fetch', request);
+  render(<ChangePasswordForm components={components} method="PUT" endpoints={{ changePassword: '/account/password' }} onSuccess={onSuccess} />);
+  fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'old-secret' } });
+  fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'new-secret' } });
+  fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'new-secret' } });
+  const form = screen.getByLabelText('New Password').closest('form')!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(request).toHaveBeenCalledOnce();
+  const [url, options] = request.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe('/account/password');
+  expect(options.method).toBe('PUT');
+  finish(statusResponse({ success: true }, 200));
+  await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+});
+
+it('posts a password change by default', async () => {
+  const request = vi.fn(async () => statusResponse({ success: true }, 200));
+  vi.stubGlobal('fetch', request);
+  render(<ChangePasswordForm components={components} />);
+  fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: 'old-secret' } });
+  fireEvent.change(screen.getByLabelText('New Password'), { target: { value: 'new-secret' } });
+  fireEvent.change(screen.getByLabelText('Confirm New Password'), { target: { value: 'new-secret' } });
+  fireEvent.submit(screen.getByLabelText('New Password').closest('form')!);
+  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  const [url, options] = request.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe('/api/change-password');
+  expect(options.method).toBe('POST');
 });

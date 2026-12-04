@@ -1,4 +1,5 @@
 export * from './forms';
+export * from './email-code-form';
 export * from './passkey-login-button';
 export * from './passkey-section';
 export * from './relying-applications';

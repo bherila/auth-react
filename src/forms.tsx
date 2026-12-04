@@ -1,9 +1,11 @@
 import * as React from 'react';
 
+import { AuthRequestError, defaultRateLimitMessage, errorMessage, safeRedirectUrl, sendForm } from './auth-request';
 import { resolveAuthComponents } from './components';
+import { EmailCodeForm, type EmailCodeFormActions, type EmailCodeFormCopy } from './email-code-form';
 import { PasskeyAuthenticationContext, usePasskeyAuthentication } from './passkey-authentication';
 import { PasskeyLoginButton } from './passkey-login-button';
-import type { AuthComponentInput, AuthEndpointConfig, AuthJsonResponse, AuthSignupField, AuthSignupValues, AuthValidationErrors } from './types';
+import type { AuthComponentInput, AuthEndpointConfig, AuthFormMethod, AuthJsonResponse, AuthSignupField, AuthSignupValues, AuthValidationErrors } from './types';
 import { getCsrfToken, isAbortError, isConditionalMediationAvailable } from './webauthn-utils';
 
 interface AuthFormProps {
@@ -49,12 +51,23 @@ interface SignupFormProps extends Omit<AuthFormProps, 'onSuccess'> {
   onSuccess?: (result: AuthJsonResponse, values: AuthSignupValues) => void | Promise<void>;
 }
 
-export interface PasswordResetRequestFormProps extends AuthFormProps {
+interface PasswordFormBaseProps extends AuthFormProps {
   onSubmitStart?: () => void;
   submitClassName?: string;
 }
 
-export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
+export interface PasswordResetRequestFormProps extends PasswordFormBaseProps {
+  /**
+   * Called instead of navigating when the response carries a `redirect` URL, e.g. when
+   * recovery happens at an identity provider. Without it, the browser goes to that URL.
+   * Only http(s) URLs (or URLs relative to the page) are followed or passed here.
+   */
+  onRedirect?: (url: string, result: AuthJsonResponse) => void;
+  /** Formats an HTTP 429 using the `Retry-After` seconds (or `null`). `null` passes the server's own message through. */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+}
+
+export interface ResetPasswordFormProps extends PasswordFormBaseProps {
   token?: string;
   email?: string;
   /** Override field IDs when the embedding page already uses the default ID. */
@@ -66,49 +79,34 @@ export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
   passwordHelpText?: React.ReactNode;
 }
 
-interface TwoFactorFormProps extends AuthFormProps {
+export interface TwoFactorFormProps extends AuthFormProps, EmailCodeFormCopy {
   attemptToken: string;
+  /**
+   * @deprecated Pass `testCodeHint` instead. When `testCodeHint` is undefined, any value other
+   * than `production` still shows the fixed test-code hint.
+   */
   appEnv?: string;
+  /** The hint shown below the actions, e.g. a fixed test code. `null` or `''` shows nothing and overrides `appEnv`. */
+  testCodeHint?: string | null;
+  /** Content above the title, such as a logo. */
+  header?: React.ReactNode;
+  /** Hide "Send a new code". */
+  hideResend?: boolean;
+  /** Hide "This was not me". */
+  hideReportSuspicious?: boolean;
+  reportSuspiciousLabel?: React.ReactNode;
+  /** Shown after a report when the server's response carries no `message`. */
+  reportedMessage?: string;
+  /**
+   * Formats an HTTP 429 using the `Retry-After` seconds (or `null`). By default the server's
+   * message is shown unchanged; pass a function (e.g. to match `EmailCodeForm`) to replace it.
+   */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+  onSubmitStart?: () => void;
   onReportSuspicious?: (result: AuthJsonResponse) => void;
 }
 
-class AuthRequestError extends Error {
-  constructor(message: string, public readonly result: AuthJsonResponse) {
-    super(message);
-    this.name = 'AuthRequestError';
-  }
-}
-
-async function postForm(url: string, body: Record<string, unknown>, csrfToken?: string): Promise<AuthJsonResponse> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'X-CSRF-TOKEN': getCsrfToken(csrfToken),
-    },
-    body: JSON.stringify(body),
-  });
-  let decoded: unknown;
-
-  try {
-    decoded = await response.json();
-  } catch {
-    throw new AuthRequestError('The server returned an unexpected response. Please try again.', {});
-  }
-
-  if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) {
-    throw new AuthRequestError('The server returned an unexpected response. Please try again.', {});
-  }
-
-  const result = decoded as AuthJsonResponse;
-
-  if (!response.ok) {
-    throw new AuthRequestError(result.message || result.error || 'Request failed', result);
-  }
-
-  return result;
-}
+const postForm = sendForm;
 
 function DefaultRememberMeCheckbox({ checked, onCheckedChange, ...props }: LoginRememberMeCheckboxProps) {
   return (
@@ -430,7 +428,10 @@ export function SignupForm({
   );
 }
 
-export function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName }: PasswordResetRequestFormProps) {
+export function PasswordResetRequestForm({
+  endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName, onRedirect,
+  rateLimitMessage = defaultRateLimitMessage,
+}: PasswordResetRequestFormProps) {
   const { Button, Input, Label } = resolveAuthComponents(components);
   const [email, setEmail] = React.useState('');
   const [loading, setLoading] = React.useState(false);
@@ -446,8 +447,16 @@ export function PasswordResetRequestForm({ endpoints = {}, components, onSuccess
     try {
       const result = await postForm(endpoints.forgotPassword ?? '/api/auth/forgot-password', { email }, endpoints.csrfToken);
       onSuccess?.(result);
+      const redirect = safeRedirectUrl(result.redirect);
+      if (redirect !== null) {
+        if (onRedirect) {
+          onRedirect(redirect, result);
+        } else {
+          window.location.assign(redirect);
+        }
+      }
     } catch (error: unknown) {
-      onError?.(error instanceof Error ? error.message : 'Password reset request failed');
+      onError?.(errorMessage(error, 'Password reset request failed', rateLimitMessage));
     } finally {
       submitting.current = false;
       setLoading(false);
@@ -531,29 +540,37 @@ export function ResetPasswordForm({
   );
 }
 
-export function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }: AuthFormProps) {
+export interface ChangePasswordFormProps extends AuthFormProps {
+  /** HTTP method for the change request. Defaults to `POST`. */
+  method?: AuthFormMethod;
+}
+
+export function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError, method = 'POST' }: ChangePasswordFormProps) {
   const { Button, Input, Label } = resolveAuthComponents(components);
   const [currentPassword, setCurrentPassword] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [passwordConfirmation, setPasswordConfirmation] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const submitting = React.useRef(false);
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setLoading(true);
+    if (submitting.current) return;
 
     if (password !== passwordConfirmation) {
       onError?.('New passwords do not match.');
-      setLoading(false);
       return;
     }
+
+    submitting.current = true;
+    setLoading(true);
 
     try {
       const result = await postForm(endpoints.changePassword ?? '/api/change-password', {
         current_password: currentPassword,
         password,
         password_confirmation: passwordConfirmation,
-      }, endpoints.csrfToken);
+      }, endpoints.csrfToken, method);
       setCurrentPassword('');
       setPassword('');
       setPasswordConfirmation('');
@@ -561,6 +578,7 @@ export function ChangePasswordForm({ endpoints = {}, components, onSuccess, onEr
     } catch (error: unknown) {
       onError?.(error instanceof Error ? error.message : 'Password change failed');
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   }
@@ -584,100 +602,79 @@ export function ChangePasswordForm({ endpoints = {}, components, onSuccess, onEr
   );
 }
 
-export function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, onSuccess, onError, onReportSuspicious }: TwoFactorFormProps) {
-  const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
+export function TwoFactorForm({
+  endpoints = {},
+  components,
+  attemptToken,
+  appEnv,
+  testCodeHint,
+  header,
+  hideResend = false,
+  hideReportSuspicious = false,
+  reportSuspiciousLabel = 'This was not me',
+  reportedMessage = 'This login attempt has been reported.',
+  rateLimitMessage = null,
+  onSubmitStart,
+  onSuccess,
+  onError,
+  onReportSuspicious,
+  title = 'Verify Your Login',
+  ...copy
+}: TwoFactorFormProps) {
+  const { Button } = resolveAuthComponents(components);
   const [currentAttemptToken, setCurrentAttemptToken] = React.useState(attemptToken);
-  const [code, setCode] = React.useState('');
-  const [loading, setLoading] = React.useState(false);
-  const [resending, setResending] = React.useState(false);
-  const [message, setMessage] = React.useState('');
+  const reporting = React.useRef(false);
+  const [reportPending, setReportPending] = React.useState(false);
 
   React.useEffect(() => setCurrentAttemptToken(attemptToken), [attemptToken]);
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    setLoading(true);
-    setMessage('');
+  const hint = testCodeHint !== undefined
+    ? testCodeHint
+    : appEnv && appEnv !== 'production' ? 'Dev mode: use 999999 to bypass 2FA.' : null;
 
-    try {
-      const result = await postForm(endpoints.twoFactorVerify ?? '/api/auth/two-factor/verify', {
-        attempt_token: currentAttemptToken,
-        code: code.trim(),
-      }, endpoints.csrfToken);
-      onSuccess?.(result);
-      if (!onSuccess && result.redirect) window.location.href = result.redirect;
-    } catch (error: unknown) {
-      setCode('');
-      onError?.(error instanceof Error ? error.message : 'Verification failed');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function resend() {
-    setResending(true);
-    setMessage('');
-
-    try {
-      const result = await postForm(endpoints.twoFactorResend ?? '/api/auth/two-factor/resend', {
-        attempt_token: currentAttemptToken,
-      }, endpoints.csrfToken);
-      if (typeof result.attempt_token === 'string') setCurrentAttemptToken(result.attempt_token);
-      setMessage(result.message ?? 'A new verification code has been sent.');
-    } catch (error: unknown) {
-      onError?.(error instanceof Error ? error.message : 'Could not resend verification code');
-    } finally {
-      setResending(false);
-    }
-  }
-
-  async function reportSuspicious() {
+  async function reportSuspicious({ setMessage }: EmailCodeFormActions) {
+    if (reporting.current) return;
+    reporting.current = true;
+    setReportPending(true);
     const url = endpoints.twoFactorReport?.(currentAttemptToken) ?? `/api/auth/two-factor/report/${encodeURIComponent(currentAttemptToken)}`;
     try {
       const result = await postForm(url, {}, endpoints.csrfToken);
-      setMessage(result.message ?? 'This login attempt has been reported.');
+      setMessage(typeof result.message === 'string' && result.message !== '' ? result.message : reportedMessage);
       onReportSuspicious?.(result);
     } catch (error: unknown) {
-      onError?.(error instanceof Error ? error.message : 'Could not report the login attempt');
+      onError?.(errorMessage(error, 'Could not report the login attempt', rateLimitMessage));
+    } finally {
+      reporting.current = false;
+      setReportPending(false);
     }
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Verify Your Login</CardTitle>
-        <CardDescription>Enter the 6-digit code sent to your email address.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={(event) => void onSubmit(event)}>
-          <div className="space-y-1">
-            <Label htmlFor="two-factor-code">Verification Code</Label>
-            <Input
-              id="two-factor-code"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              autoComplete="one-time-code"
-              required
-              value={code}
-              onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-            />
-          </div>
-          <Button type="submit" className="w-full" disabled={loading || code.length !== 6}>{loading ? 'Verifying...' : 'Verify Code'}</Button>
-        </form>
-
-        <div className="mt-4 space-y-2 text-sm">
-          <Button type="button" variant="outline" className="w-full" disabled={resending} onClick={() => void resend()}>
-            {resending ? 'Sending...' : 'Send a new code'}
-          </Button>
-          <button type="button" className="text-sm underline" onClick={() => void reportSuspicious()}>
-            This was not me
-          </button>
-          {message ? <p>{message}</p> : null}
-          {appEnv && appEnv !== 'production' ? <p>Dev mode: use 999999 to bypass 2FA.</p> : null}
-        </div>
-      </CardContent>
-    </Card>
+    <EmailCodeForm
+      {...copy}
+      title={title}
+      components={components}
+      idPrefix="two-factor"
+      csrfToken={endpoints.csrfToken}
+      submitUrl={endpoints.twoFactorVerify ?? '/api/auth/two-factor/verify'}
+      buildSubmitBody={(code) => ({ attempt_token: currentAttemptToken, code })}
+      resendUrl={endpoints.twoFactorResend ?? '/api/auth/two-factor/resend'}
+      buildResendBody={() => ({ attempt_token: currentAttemptToken })}
+      onResend={(result) => {
+        if (typeof result.attempt_token === 'string') setCurrentAttemptToken(result.attempt_token);
+      }}
+      header={header}
+      hideResend={hideResend}
+      testCodeHint={hint}
+      rateLimitMessage={rateLimitMessage}
+      onSubmitStart={onSubmitStart}
+      onSuccess={onSuccess}
+      onError={onError}
+      actions={hideReportSuspicious ? undefined : (actions) => (
+        <Button type="button" variant="link" size="sm" className="h-auto px-0 text-sm" disabled={reportPending} onClick={() => void reportSuspicious(actions)}>
+          {reportSuspiciousLabel}
+        </Button>
+      )}
+    />
   );
 }

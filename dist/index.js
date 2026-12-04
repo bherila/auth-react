@@ -1,27 +1,7 @@
 import * as React from "react";
-import { ChevronRight, Key, KeyRound, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { ChevronRight, Key, KeyRound, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { flushSync } from "react-dom";
-// src/components.ts
-const requiredComponentKeys = [
-	"Button",
-	"Card",
-	"CardContent",
-	"CardDescription",
-	"CardHeader",
-	"CardTitle",
-	"Input",
-	"Label"
-];
-function resolveAuthComponents(components) {
-	const missing = requiredComponentKeys.filter((key) => !components?.[key]);
-	if (missing.length > 0) throw new Error(`bwh-auth requires injected components: ${missing.join(", ")}`);
-	return components;
-}
-function resolveAuthButtonComponent(components) {
-	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
-	return { Button: components.Button };
-}
 // src/abort-utils.ts
 function throwIfAborted(signal) {
 	if (!signal?.aborted) return;
@@ -279,6 +259,224 @@ async function registerPasskey({ endpoints = {}, name, signal } = {}) {
 	throwIfAborted(signal);
 	return { result: await verifyRes.json() };
 }
+// src/auth-request.ts
+/** A failed auth request, carrying what the form needs to explain it. Internal to the package. */
+var AuthRequestError = class extends Error {
+	result;
+	status;
+	retryAfterSeconds;
+	constructor(message, result, status = null, retryAfterSeconds = null) {
+		super(message);
+		this.result = result;
+		this.status = status;
+		this.retryAfterSeconds = retryAfterSeconds;
+		this.name = "AuthRequestError";
+	}
+};
+/**
+* Read a `Retry-After` header as whole seconds from now.
+*
+* The header is either a delay in seconds or an HTTP date. Anything unreadable, or a
+* date already in the past, yields `null` so the caller falls back to wording without
+* a number rather than showing a wrong one.
+*/
+function parseRetryAfter(value, now = Date.now()) {
+	if (value === null || value === void 0) return null;
+	const trimmed = value.trim();
+	if (trimmed === "") return null;
+	if (/^\d+$/.test(trimmed)) return Number(trimmed);
+	const at = Date.parse(trimmed);
+	if (Number.isNaN(at)) return null;
+	const seconds = Math.ceil((at - now) / 1e3);
+	return seconds > 0 ? seconds : null;
+}
+/** The default text for an HTTP 429, naming the wait when the server sent one. */
+function defaultRateLimitMessage(retryAfterSeconds) {
+	if (retryAfterSeconds === null) return "Too many attempts. Please wait a moment and try again.";
+	if (retryAfterSeconds < 60) return `Too many attempts. Please try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"}.`;
+	const minutes = Math.ceil(retryAfterSeconds / 60);
+	return `Too many attempts. Please try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+}
+/** Replace a 429's message with `format(retryAfter)`; any other error keeps its own message. */
+function errorMessage(error, fallback, format = null) {
+	if (format && error instanceof AuthRequestError && error.status === 429) return format(error.retryAfterSeconds);
+	return error instanceof Error ? error.message : fallback;
+}
+async function sendForm(url, body, csrfToken, method = "POST") {
+	const response = await fetch(url, {
+		method,
+		headers: {
+			"Content-Type": "application/json",
+			"Accept": "application/json",
+			"X-CSRF-TOKEN": getCsrfToken(csrfToken)
+		},
+		body: JSON.stringify(body)
+	});
+	const status = typeof response.status === "number" ? response.status : null;
+	const retryAfter = status === 429 ? parseRetryAfter(response.headers?.get?.("Retry-After")) : null;
+	let decoded;
+	try {
+		decoded = await response.json();
+	} catch {
+		if (status === 429) throw new AuthRequestError("Too Many Attempts.", {}, status, retryAfter);
+		throw new AuthRequestError("The server returned an unexpected response. Please try again.", {}, status);
+	}
+	if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) throw new AuthRequestError("The server returned an unexpected response. Please try again.", {}, status);
+	const result = decoded;
+	if (!response.ok) throw new AuthRequestError(result.message || result.error || "Request failed", result, status, retryAfter);
+	return result;
+}
+/**
+* Resolve a server-sent redirect into an http(s) URL that is safe to navigate to, or `null`.
+*
+* Relative URLs resolve against the current page; `javascript:`, `data:` and any other
+* scheme are refused, because a navigation to them executes rather than navigates.
+*/
+function safeRedirectUrl(url, base) {
+	if (typeof url !== "string" || url.trim() === "") return null;
+	const resolvedBase = base ?? (typeof window !== "undefined" ? window.location.href : void 0);
+	try {
+		const parsed = resolvedBase === void 0 ? new URL(url) : new URL(url, resolvedBase);
+		return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+	} catch {
+		return null;
+	}
+}
+// src/components.ts
+const requiredComponentKeys = [
+	"Button",
+	"Card",
+	"CardContent",
+	"CardDescription",
+	"CardHeader",
+	"CardTitle",
+	"Input",
+	"Label"
+];
+function resolveAuthComponents(components) {
+	const missing = requiredComponentKeys.filter((key) => !components?.[key]);
+	if (missing.length > 0) throw new Error(`bwh-auth requires injected components: ${missing.join(", ")}`);
+	return components;
+}
+function resolveAuthButtonComponent(components) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	return { Button: components.Button };
+}
+// src/email-code-form.tsx
+/**
+* A form for a code sent by email: sign-in verification, step-up before a sensitive
+* action, or re-verifying an address. The endpoint and request body are the caller's;
+* this owns the input, the busy state and a synchronous guard so two fast clicks or
+* Enter presses send one request.
+*/
+function EmailCodeForm({ components, submitUrl, buildSubmitBody, method = "POST", resendUrl, buildResendBody, csrfToken, codeLength = 6, idPrefix = "email-code", header, unwrapped = false, hideResend = false, testCodeHint, actions, rateLimitMessage = defaultRateLimitMessage, onSubmitStart, onSuccess, onError, onResend, title = "Enter your verification code", description, codeLabel = "Verification Code", submitLabel = "Verify Code", submittingLabel = "Verifying...", resendLabel = "Send a new code", resendingLabel = "Sending...", resentMessage = "A new verification code has been sent." }) {
+	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
+	const [code, setCode] = React.useState("");
+	const [loading, setLoading] = React.useState(false);
+	const [resending, setResending] = React.useState(false);
+	const [message, setMessage] = React.useState("");
+	const submitting = React.useRef(false);
+	const resendInFlight = React.useRef(false);
+	const inputId = `${idPrefix}-code`;
+	async function onSubmit(event) {
+		event.preventDefault();
+		if (submitting.current) return;
+		submitting.current = true;
+		onSubmitStart?.();
+		setLoading(true);
+		setMessage("");
+		try {
+			const trimmed = code.trim();
+			const result = await sendForm(submitUrl, buildSubmitBody ? buildSubmitBody(trimmed) : { code: trimmed }, csrfToken, method);
+			onSuccess?.(result);
+			if (!onSuccess) {
+				const redirect = safeRedirectUrl(result.redirect);
+				if (redirect !== null) window.location.href = redirect;
+			}
+		} catch (error) {
+			setCode("");
+			onError?.(errorMessage(error, "Verification failed", rateLimitMessage));
+		} finally {
+			submitting.current = false;
+			setLoading(false);
+		}
+	}
+	async function resend() {
+		if (!resendUrl || resendInFlight.current) return;
+		resendInFlight.current = true;
+		setResending(true);
+		setMessage("");
+		try {
+			const result = await sendForm(resendUrl, buildResendBody ? buildResendBody() : {}, csrfToken);
+			onResend?.(result);
+			setMessage(typeof result.message === "string" && result.message !== "" ? result.message : resentMessage);
+		} catch (error) {
+			onError?.(errorMessage(error, "Could not resend verification code", rateLimitMessage));
+		} finally {
+			resendInFlight.current = false;
+			setResending(false);
+		}
+	}
+	const form = /* @__PURE__ */ jsxs("form", {
+		className: "space-y-4",
+		onSubmit: (event) => void onSubmit(event),
+		children: [/* @__PURE__ */ jsxs("div", {
+			className: "space-y-1",
+			children: [/* @__PURE__ */ jsx(Label, {
+				htmlFor: inputId,
+				children: codeLabel
+			}), /* @__PURE__ */ jsx(Input, {
+				id: inputId,
+				type: "text",
+				inputMode: "numeric",
+				pattern: `[0-9]{${codeLength}}`,
+				maxLength: codeLength,
+				autoComplete: "one-time-code",
+				required: true,
+				value: code,
+				onChange: (event) => setCode(event.target.value.replace(/\D/g, ""))
+			})]
+		}), /* @__PURE__ */ jsx(Button, {
+			type: "submit",
+			className: "w-full",
+			disabled: loading || code.length !== codeLength,
+			children: loading ? submittingLabel : submitLabel
+		})]
+	});
+	const renderedActions = typeof actions === "function" ? actions({
+		setMessage,
+		busy: loading || resending
+	}) : actions;
+	const footer = /* @__PURE__ */ jsxs("div", {
+		className: "mt-4 space-y-2 text-sm",
+		children: [
+			resendUrl && !hideResend ? /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				className: "w-full",
+				disabled: resending,
+				onClick: () => void resend(),
+				children: resending ? resendingLabel : resendLabel
+			}) : null,
+			renderedActions,
+			message ? /* @__PURE__ */ jsx("p", {
+				role: "status",
+				children: message
+			}) : null,
+			testCodeHint ? /* @__PURE__ */ jsx("p", { children: testCodeHint }) : null
+		]
+	});
+	if (unwrapped) return /* @__PURE__ */ jsxs(Fragment, { children: [
+		header,
+		form,
+		footer
+	] });
+	return /* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardHeader, { children: [
+		header,
+		/* @__PURE__ */ jsx(CardTitle, { children: title }),
+		/* @__PURE__ */ jsx(CardDescription, { children: description ?? `Enter the ${codeLength}-digit code sent to your email address.` })
+	] }), /* @__PURE__ */ jsxs(CardContent, { children: [form, footer] })] });
+}
 // src/passkey-authentication.ts
 const PasskeyAuthenticationContext = React.createContext(null);
 function usePasskeyAuthentication() {
@@ -394,35 +592,7 @@ function PasskeyLoginButton({ endpoints = {}, components, className, disabled = 
 	});
 }
 // src/forms.tsx
-var AuthRequestError = class extends Error {
-	result;
-	constructor(message, result) {
-		super(message);
-		this.result = result;
-		this.name = "AuthRequestError";
-	}
-};
-async function postForm(url, body, csrfToken) {
-	const response = await fetch(url, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			"Accept": "application/json",
-			"X-CSRF-TOKEN": getCsrfToken(csrfToken)
-		},
-		body: JSON.stringify(body)
-	});
-	let decoded;
-	try {
-		decoded = await response.json();
-	} catch {
-		throw new AuthRequestError("The server returned an unexpected response. Please try again.", {});
-	}
-	if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) throw new AuthRequestError("The server returned an unexpected response. Please try again.", {});
-	const result = decoded;
-	if (!response.ok) throw new AuthRequestError(result.message || result.error || "Request failed", result);
-	return result;
-}
+const postForm = sendForm;
 function DefaultRememberMeCheckbox({ checked, onCheckedChange, ...props }) {
 	return /* @__PURE__ */ jsx("input", {
 		...props,
@@ -748,7 +918,7 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 		]
 	}) })] });
 }
-function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName }) {
+function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName, onRedirect, rateLimitMessage = defaultRateLimitMessage }) {
 	const { Button, Input, Label } = resolveAuthComponents(components);
 	const [email, setEmail] = React.useState("");
 	const [loading, setLoading] = React.useState(false);
@@ -762,8 +932,13 @@ function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onErr
 		try {
 			const result = await postForm(endpoints.forgotPassword ?? "/api/auth/forgot-password", { email }, endpoints.csrfToken);
 			onSuccess?.(result);
+			const redirect = safeRedirectUrl(result.redirect);
+			if (redirect !== null) {
+				if (onRedirect) onRedirect(redirect, result);
+				else window.location.assign(redirect);
+			}
 		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Password reset request failed");
+			onError?.(errorMessage(error, "Password reset request failed", rateLimitMessage));
 		} finally {
 			submitting.current = false;
 			setLoading(false);
@@ -899,26 +1074,28 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 		]
 	});
 }
-function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) {
+function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError, method = "POST" }) {
 	const { Button, Input, Label } = resolveAuthComponents(components);
 	const [currentPassword, setCurrentPassword] = React.useState("");
 	const [password, setPassword] = React.useState("");
 	const [passwordConfirmation, setPasswordConfirmation] = React.useState("");
 	const [loading, setLoading] = React.useState(false);
+	const submitting = React.useRef(false);
 	async function onSubmit(event) {
 		event.preventDefault();
-		setLoading(true);
+		if (submitting.current) return;
 		if (password !== passwordConfirmation) {
 			onError?.("New passwords do not match.");
-			setLoading(false);
 			return;
 		}
+		submitting.current = true;
+		setLoading(true);
 		try {
 			const result = await postForm(endpoints.changePassword ?? "/api/change-password", {
 				current_password: currentPassword,
 				password,
 				password_confirmation: passwordConfirmation
-			}, endpoints.csrfToken);
+			}, endpoints.csrfToken, method);
 			setCurrentPassword("");
 			setPassword("");
 			setPasswordConfirmation("");
@@ -926,6 +1103,7 @@ function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) 
 		} catch (error) {
 			onError?.(error instanceof Error ? error.message : "Password change failed");
 		} finally {
+			submitting.current = false;
 			setLoading(false);
 		}
 	}
@@ -985,101 +1163,62 @@ function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) 
 		]
 	});
 }
-function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, onSuccess, onError, onReportSuspicious }) {
-	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
+function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, testCodeHint, header, hideResend = false, hideReportSuspicious = false, reportSuspiciousLabel = "This was not me", reportedMessage = "This login attempt has been reported.", rateLimitMessage = null, onSubmitStart, onSuccess, onError, onReportSuspicious, title = "Verify Your Login", ...copy }) {
+	const { Button } = resolveAuthComponents(components);
 	const [currentAttemptToken, setCurrentAttemptToken] = React.useState(attemptToken);
-	const [code, setCode] = React.useState("");
-	const [loading, setLoading] = React.useState(false);
-	const [resending, setResending] = React.useState(false);
-	const [message, setMessage] = React.useState("");
+	const reporting = React.useRef(false);
+	const [reportPending, setReportPending] = React.useState(false);
 	React.useEffect(() => setCurrentAttemptToken(attemptToken), [attemptToken]);
-	async function onSubmit(event) {
-		event.preventDefault();
-		setLoading(true);
-		setMessage("");
-		try {
-			const result = await postForm(endpoints.twoFactorVerify ?? "/api/auth/two-factor/verify", {
-				attempt_token: currentAttemptToken,
-				code: code.trim()
-			}, endpoints.csrfToken);
-			onSuccess?.(result);
-			if (!onSuccess && result.redirect) window.location.href = result.redirect;
-		} catch (error) {
-			setCode("");
-			onError?.(error instanceof Error ? error.message : "Verification failed");
-		} finally {
-			setLoading(false);
-		}
-	}
-	async function resend() {
-		setResending(true);
-		setMessage("");
-		try {
-			const result = await postForm(endpoints.twoFactorResend ?? "/api/auth/two-factor/resend", { attempt_token: currentAttemptToken }, endpoints.csrfToken);
-			if (typeof result.attempt_token === "string") setCurrentAttemptToken(result.attempt_token);
-			setMessage(result.message ?? "A new verification code has been sent.");
-		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Could not resend verification code");
-		} finally {
-			setResending(false);
-		}
-	}
-	async function reportSuspicious() {
+	const hint = testCodeHint !== void 0 ? testCodeHint : appEnv && appEnv !== "production" ? "Dev mode: use 999999 to bypass 2FA." : null;
+	async function reportSuspicious({ setMessage }) {
+		if (reporting.current) return;
+		reporting.current = true;
+		setReportPending(true);
 		const url = endpoints.twoFactorReport?.(currentAttemptToken) ?? `/api/auth/two-factor/report/${encodeURIComponent(currentAttemptToken)}`;
 		try {
 			const result = await postForm(url, {}, endpoints.csrfToken);
-			setMessage(result.message ?? "This login attempt has been reported.");
+			setMessage(typeof result.message === "string" && result.message !== "" ? result.message : reportedMessage);
 			onReportSuspicious?.(result);
 		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Could not report the login attempt");
+			onError?.(errorMessage(error, "Could not report the login attempt", rateLimitMessage));
+		} finally {
+			reporting.current = false;
+			setReportPending(false);
 		}
 	}
-	return /* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardHeader, { children: [/* @__PURE__ */ jsx(CardTitle, { children: "Verify Your Login" }), /* @__PURE__ */ jsx(CardDescription, { children: "Enter the 6-digit code sent to your email address." })] }), /* @__PURE__ */ jsxs(CardContent, { children: [/* @__PURE__ */ jsxs("form", {
-		className: "space-y-4",
-		onSubmit: (event) => void onSubmit(event),
-		children: [/* @__PURE__ */ jsxs("div", {
-			className: "space-y-1",
-			children: [/* @__PURE__ */ jsx(Label, {
-				htmlFor: "two-factor-code",
-				children: "Verification Code"
-			}), /* @__PURE__ */ jsx(Input, {
-				id: "two-factor-code",
-				type: "text",
-				inputMode: "numeric",
-				pattern: "[0-9]{6}",
-				maxLength: 6,
-				autoComplete: "one-time-code",
-				required: true,
-				value: code,
-				onChange: (event) => setCode(event.target.value.replace(/\D/g, ""))
-			})]
-		}), /* @__PURE__ */ jsx(Button, {
-			type: "submit",
-			className: "w-full",
-			disabled: loading || code.length !== 6,
-			children: loading ? "Verifying..." : "Verify Code"
-		})]
-	}), /* @__PURE__ */ jsxs("div", {
-		className: "mt-4 space-y-2 text-sm",
-		children: [
-			/* @__PURE__ */ jsx(Button, {
-				type: "button",
-				variant: "outline",
-				className: "w-full",
-				disabled: resending,
-				onClick: () => void resend(),
-				children: resending ? "Sending..." : "Send a new code"
-			}),
-			/* @__PURE__ */ jsx("button", {
-				type: "button",
-				className: "text-sm underline",
-				onClick: () => void reportSuspicious(),
-				children: "This was not me"
-			}),
-			message ? /* @__PURE__ */ jsx("p", { children: message }) : null,
-			appEnv && appEnv !== "production" ? /* @__PURE__ */ jsx("p", { children: "Dev mode: use 999999 to bypass 2FA." }) : null
-		]
-	})] })] });
+	return /* @__PURE__ */ jsx(EmailCodeForm, {
+		...copy,
+		title,
+		components,
+		idPrefix: "two-factor",
+		csrfToken: endpoints.csrfToken,
+		submitUrl: endpoints.twoFactorVerify ?? "/api/auth/two-factor/verify",
+		buildSubmitBody: (code) => ({
+			attempt_token: currentAttemptToken,
+			code
+		}),
+		resendUrl: endpoints.twoFactorResend ?? "/api/auth/two-factor/resend",
+		buildResendBody: () => ({ attempt_token: currentAttemptToken }),
+		onResend: (result) => {
+			if (typeof result.attempt_token === "string") setCurrentAttemptToken(result.attempt_token);
+		},
+		header,
+		hideResend,
+		testCodeHint: hint,
+		rateLimitMessage,
+		onSubmitStart,
+		onSuccess,
+		onError,
+		actions: hideReportSuspicious ? void 0 : (actions) => /* @__PURE__ */ jsx(Button, {
+			type: "button",
+			variant: "link",
+			size: "sm",
+			className: "h-auto px-0 text-sm",
+			disabled: reportPending,
+			onClick: () => void reportSuspicious(actions),
+			children: reportSuspiciousLabel
+		})
+	});
 }
 // src/passkey-section.tsx
 function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
@@ -2510,4 +2649,4 @@ function refusalMessage(status, payload) {
 	if (status === 404) return "That credential no longer exists, or creating credentials is unavailable right now.";
 	return "That action could not be completed.";
 }
-export { ApiCredentialsSection, ChangePasswordForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, ScopePicker, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };
+export { ApiCredentialsSection, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, ScopePicker, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };

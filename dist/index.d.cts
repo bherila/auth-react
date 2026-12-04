@@ -54,6 +54,8 @@ export interface AuthJsonResponse {
   attempt_token?: string;
   [key: string]: unknown;
 }
+/** HTTP methods the JSON auth forms may send. */
+export type AuthFormMethod = 'POST' | 'PUT' | 'PATCH';
 export type AuthButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
 export type AuthButtonSize = 'default' | 'sm' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg';
 export type AuthButtonComponentProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -107,6 +109,72 @@ export type AuthButtonComponent = AuthComponentSet['Button'];
 export type AuthComponentSuperset = AuthComponentSet & Record<string, React.ComponentType<any>>;
 export type AuthComponentInput = AuthComponentSet | AuthComponentSuperset;
 export type AuthButtonComponentInput = Pick<AuthComponentSet, 'Button'> & Record<string, React.ComponentType<any>>;
+/** Overridable copy shared by `EmailCodeForm` and `TwoFactorForm`. */
+export interface EmailCodeFormCopy {
+  title?: React.ReactNode;
+  /** Defaults to "Enter the N-digit code sent to your email address." */
+  description?: React.ReactNode;
+  codeLabel?: React.ReactNode;
+  submitLabel?: React.ReactNode;
+  submittingLabel?: React.ReactNode;
+  resendLabel?: React.ReactNode;
+  resendingLabel?: React.ReactNode;
+  /** Shown after a resend when the server's response carries no `message`. */
+  resentMessage?: string;
+}
+/** What the `actions` render function receives, for app-specific actions below the form. */
+export interface EmailCodeFormActions {
+  /** Replace the status line shown below the actions. */
+  setMessage: (message: string) => void;
+  /** True while the code or a resend request is in flight. */
+  busy: boolean;
+}
+export interface EmailCodeFormProps extends EmailCodeFormCopy {
+  components: AuthComponentInput;
+  /** Where the code is sent. */
+  submitUrl: string;
+  /** Builds the request body from the trimmed code. Defaults to `{ code }`. */
+  buildSubmitBody?: (code: string) => Record<string, unknown>;
+  /** HTTP method for the code request. Defaults to `POST`. */
+  method?: AuthFormMethod;
+  /** Where "Send a new code" posts. The resend button is hidden when omitted. */
+  resendUrl?: string | null;
+  /** Builds the resend request body. Defaults to `{}`. */
+  buildResendBody?: () => Record<string, unknown>;
+  csrfToken?: string;
+  /** Number of digits in the code. Defaults to 6. */
+  codeLength?: number;
+  /** Prefix for element IDs; the code input is `${idPrefix}-code`. Defaults to `email-code`. */
+  idPrefix?: string;
+  /** Content above the title, such as a logo or an explanation of why the code is needed. */
+  header?: React.ReactNode;
+  /** Render only the form and actions, without the card, title and description. */
+  unwrapped?: boolean;
+  /** Hide the resend button even when `resendUrl` is set. */
+  hideResend?: boolean;
+  /** A hint shown below the actions, e.g. a fixed test code outside production. Nothing is shown when empty. */
+  testCodeHint?: string | null;
+  /** App-specific actions rendered after the resend button. */
+  actions?: React.ReactNode | ((actions: EmailCodeFormActions) => React.ReactNode);
+  /**
+   * Formats an HTTP 429 using the `Retry-After` seconds (or `null`). Defaults to a message naming the wait;
+   * `null` passes the server's own message through.
+   */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+  onSubmitStart?: () => void;
+  /** Called with the server's response. Without it, a safe `redirect` in the response is followed. */
+  onSuccess?: (result: AuthJsonResponse) => void;
+  onError?: (message: string) => void;
+  /** Called after a successful resend, e.g. to pick up a rotated token from the response. */
+  onResend?: (result: AuthJsonResponse) => void;
+}
+/**
+ * A form for a code sent by email: sign-in verification, step-up before a sensitive
+ * action, or re-verifying an address. The endpoint and request body are the caller's;
+ * this owns the input, the busy state and a synchronous guard so two fast clicks or
+ * Enter presses send one request.
+ */
+export declare function EmailCodeForm({ components, submitUrl, buildSubmitBody, method, resendUrl, buildResendBody, csrfToken, codeLength, idPrefix, header, unwrapped, hideResend, testCodeHint, actions, rateLimitMessage, onSubmitStart, onSuccess, onError, onResend, title, description, codeLabel, submitLabel, submittingLabel, resendLabel, resendingLabel, resentMessage }: EmailCodeFormProps): React.JSX.Element;
 interface AuthFormProps {
   endpoints?: AuthEndpointConfig;
   components: AuthComponentInput;
@@ -148,11 +216,21 @@ interface SignupFormProps extends Omit<AuthFormProps, 'onSuccess'> {
   submittingLabel?: React.ReactNode;
   onSuccess?: (result: AuthJsonResponse, values: AuthSignupValues) => void | Promise<void>;
 }
-export interface PasswordResetRequestFormProps extends AuthFormProps {
+interface PasswordFormBaseProps extends AuthFormProps {
   onSubmitStart?: () => void;
   submitClassName?: string;
 }
-export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
+export interface PasswordResetRequestFormProps extends PasswordFormBaseProps {
+  /**
+   * Called instead of navigating when the response carries a `redirect` URL, e.g. when
+   * recovery happens at an identity provider. Without it, the browser goes to that URL.
+   * Only http(s) URLs (or URLs relative to the page) are followed or passed here.
+   */
+  onRedirect?: (url: string, result: AuthJsonResponse) => void;
+  /** Formats an HTTP 429 using the `Retry-After` seconds (or `null`). `null` passes the server's own message through. */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+}
+export interface ResetPasswordFormProps extends PasswordFormBaseProps {
   token?: string;
   email?: string;
   /** Override field IDs when the embedding page already uses the default ID. */
@@ -163,17 +241,42 @@ export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
   passwordConfirmationLabel?: React.ReactNode;
   passwordHelpText?: React.ReactNode;
 }
-interface TwoFactorFormProps extends AuthFormProps {
+export interface TwoFactorFormProps extends AuthFormProps, EmailCodeFormCopy {
   attemptToken: string;
+  /**
+   * @deprecated Pass `testCodeHint` instead. When `testCodeHint` is undefined, any value other
+   * than `production` still shows the fixed test-code hint.
+   */
   appEnv?: string;
+  /** The hint shown below the actions, e.g. a fixed test code. `null` or `''` shows nothing and overrides `appEnv`. */
+  testCodeHint?: string | null;
+  /** Content above the title, such as a logo. */
+  header?: React.ReactNode;
+  /** Hide "Send a new code". */
+  hideResend?: boolean;
+  /** Hide "This was not me". */
+  hideReportSuspicious?: boolean;
+  reportSuspiciousLabel?: React.ReactNode;
+  /** Shown after a report when the server's response carries no `message`. */
+  reportedMessage?: string;
+  /**
+   * Formats an HTTP 429 using the `Retry-After` seconds (or `null`). By default the server's
+   * message is shown unchanged; pass a function (e.g. to match `EmailCodeForm`) to replace it.
+   */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+  onSubmitStart?: () => void;
   onReportSuspicious?: (result: AuthJsonResponse) => void;
 }
 export declare function LoginForm({ endpoints, components, onSuccess, onError, initialEmail, onEmailChange, rememberMeCheckbox: RememberMeCheckbox, rememberMeLabel, rememberMeDataTest, onSubmitStart, onTwoFactorRequired, onPasskeySuccess, unwrapped, passkeySeparator, enablePasskeys, enablePasskeyAutofill }: LoginFormProps): React.JSX.Element;
 export declare function SignupForm({ endpoints, components, onSuccess, onError, fields, initialValues, errors, submitMode, title, description, submitLabel, submittingLabel }: SignupFormProps): React.JSX.Element;
-export declare function PasswordResetRequestForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName }: PasswordResetRequestFormProps): React.JSX.Element;
+export declare function PasswordResetRequestForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName, onRedirect, rateLimitMessage }: PasswordResetRequestFormProps): React.JSX.Element;
 export declare function ResetPasswordForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName, token: initialToken, email: initialEmail, idPrefix, minPasswordLength, validatePasswordConfirmation, passwordLabel, passwordConfirmationLabel, passwordHelpText }: ResetPasswordFormProps): React.JSX.Element;
-export declare function ChangePasswordForm({ endpoints, components, onSuccess, onError }: AuthFormProps): React.JSX.Element;
-export declare function TwoFactorForm({ endpoints, components, attemptToken, appEnv, onSuccess, onError, onReportSuspicious }: TwoFactorFormProps): React.JSX.Element;
+export interface ChangePasswordFormProps extends AuthFormProps {
+  /** HTTP method for the change request. Defaults to `POST`. */
+  method?: AuthFormMethod;
+}
+export declare function ChangePasswordForm({ endpoints, components, onSuccess, onError, method }: ChangePasswordFormProps): React.JSX.Element;
+export declare function TwoFactorForm({ endpoints, components, attemptToken, appEnv, testCodeHint, header, hideResend, hideReportSuspicious, reportSuspiciousLabel, reportedMessage, rateLimitMessage, onSubmitStart, onSuccess, onError, onReportSuspicious, title, ...copy }: TwoFactorFormProps): React.JSX.Element;
 interface PasskeyLoginButtonProps {
   endpoints?: AuthEndpointConfig;
   components: AuthButtonComponentInput;
