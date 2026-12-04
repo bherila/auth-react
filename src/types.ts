@@ -60,6 +60,9 @@ export interface AuthJsonResponse {
   [key: string]: unknown;
 }
 
+/** HTTP methods the JSON auth forms may send. */
+export type AuthFormMethod = 'POST' | 'PUT' | 'PATCH';
+
 export type AuthButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
 export type AuthButtonSize = 'default' | 'sm' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg';
 

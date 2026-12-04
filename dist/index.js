@@ -1,27 +1,7 @@
 import * as React from "react";
-import { ChevronRight, Key, KeyRound, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { ChevronRight, Key, KeyRound, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { flushSync } from "react-dom";
-// src/components.ts
-const requiredComponentKeys = [
-	"Button",
-	"Card",
-	"CardContent",
-	"CardDescription",
-	"CardHeader",
-	"CardTitle",
-	"Input",
-	"Label"
-];
-function resolveAuthComponents(components) {
-	const missing = requiredComponentKeys.filter((key) => !components?.[key]);
-	if (missing.length > 0) throw new Error(`bwh-auth requires injected components: ${missing.join(", ")}`);
-	return components;
-}
-function resolveAuthButtonComponent(components) {
-	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
-	return { Button: components.Button };
-}
 // src/abort-utils.ts
 function throwIfAborted(signal) {
 	if (!signal?.aborted) return;
@@ -279,6 +259,224 @@ async function registerPasskey({ endpoints = {}, name, signal } = {}) {
 	throwIfAborted(signal);
 	return { result: await verifyRes.json() };
 }
+// src/auth-request.ts
+/** A failed auth request, carrying what the form needs to explain it. Internal to the package. */
+var AuthRequestError = class extends Error {
+	result;
+	status;
+	retryAfterSeconds;
+	constructor(message, result, status = null, retryAfterSeconds = null) {
+		super(message);
+		this.result = result;
+		this.status = status;
+		this.retryAfterSeconds = retryAfterSeconds;
+		this.name = "AuthRequestError";
+	}
+};
+/**
+* Read a `Retry-After` header as whole seconds from now.
+*
+* The header is either a delay in seconds or an HTTP date. Anything unreadable, or a
+* date already in the past, yields `null` so the caller falls back to wording without
+* a number rather than showing a wrong one.
+*/
+function parseRetryAfter(value, now = Date.now()) {
+	if (value === null || value === void 0) return null;
+	const trimmed = value.trim();
+	if (trimmed === "") return null;
+	if (/^\d+$/.test(trimmed)) return Number(trimmed);
+	const at = Date.parse(trimmed);
+	if (Number.isNaN(at)) return null;
+	const seconds = Math.ceil((at - now) / 1e3);
+	return seconds > 0 ? seconds : null;
+}
+/** The default text for an HTTP 429, naming the wait when the server sent one. */
+function defaultRateLimitMessage(retryAfterSeconds) {
+	if (retryAfterSeconds === null) return "Too many attempts. Please wait a moment and try again.";
+	if (retryAfterSeconds < 60) return `Too many attempts. Please try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"}.`;
+	const minutes = Math.ceil(retryAfterSeconds / 60);
+	return `Too many attempts. Please try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
+}
+/** Replace a 429's message with `format(retryAfter)`; any other error keeps its own message. */
+function errorMessage(error, fallback, format = null) {
+	if (format && error instanceof AuthRequestError && error.status === 429) return format(error.retryAfterSeconds);
+	return error instanceof Error ? error.message : fallback;
+}
+async function sendForm(url, body, csrfToken, method = "POST") {
+	const response = await fetch(url, {
+		method,
+		headers: {
+			"Content-Type": "application/json",
+			"Accept": "application/json",
+			"X-CSRF-TOKEN": getCsrfToken(csrfToken)
+		},
+		body: JSON.stringify(body)
+	});
+	const status = typeof response.status === "number" ? response.status : null;
+	const retryAfter = status === 429 ? parseRetryAfter(response.headers?.get?.("Retry-After")) : null;
+	let decoded;
+	try {
+		decoded = await response.json();
+	} catch {
+		if (status === 429) throw new AuthRequestError("Too Many Attempts.", {}, status, retryAfter);
+		throw new AuthRequestError("The server returned an unexpected response. Please try again.", {}, status);
+	}
+	if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) throw new AuthRequestError("The server returned an unexpected response. Please try again.", {}, status);
+	const result = decoded;
+	if (!response.ok) throw new AuthRequestError(result.message || result.error || "Request failed", result, status, retryAfter);
+	return result;
+}
+/**
+* Resolve a server-sent redirect into an http(s) URL that is safe to navigate to, or `null`.
+*
+* Relative URLs resolve against the current page; `javascript:`, `data:` and any other
+* scheme are refused, because a navigation to them executes rather than navigates.
+*/
+function safeRedirectUrl(url, base) {
+	if (typeof url !== "string" || url.trim() === "") return null;
+	const resolvedBase = base ?? (typeof window !== "undefined" ? window.location.href : void 0);
+	try {
+		const parsed = resolvedBase === void 0 ? new URL(url) : new URL(url, resolvedBase);
+		return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+	} catch {
+		return null;
+	}
+}
+// src/components.ts
+const requiredComponentKeys = [
+	"Button",
+	"Card",
+	"CardContent",
+	"CardDescription",
+	"CardHeader",
+	"CardTitle",
+	"Input",
+	"Label"
+];
+function resolveAuthComponents(components) {
+	const missing = requiredComponentKeys.filter((key) => !components?.[key]);
+	if (missing.length > 0) throw new Error(`bwh-auth requires injected components: ${missing.join(", ")}`);
+	return components;
+}
+function resolveAuthButtonComponent(components) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	return { Button: components.Button };
+}
+// src/email-code-form.tsx
+/**
+* A form for a code sent by email: sign-in verification, step-up before a sensitive
+* action, or re-verifying an address. The endpoint and request body are the caller's;
+* this owns the input, the busy state and a synchronous guard so two fast clicks or
+* Enter presses send one request.
+*/
+function EmailCodeForm({ components, submitUrl, buildSubmitBody, method = "POST", resendUrl, buildResendBody, csrfToken, codeLength = 6, idPrefix = "email-code", header, unwrapped = false, hideResend = false, testCodeHint, actions, rateLimitMessage = defaultRateLimitMessage, onSubmitStart, onSuccess, onError, onResend, title = "Enter your verification code", description, codeLabel = "Verification Code", submitLabel = "Verify Code", submittingLabel = "Verifying...", resendLabel = "Send a new code", resendingLabel = "Sending...", resentMessage = "A new verification code has been sent." }) {
+	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
+	const [code, setCode] = React.useState("");
+	const [loading, setLoading] = React.useState(false);
+	const [resending, setResending] = React.useState(false);
+	const [message, setMessage] = React.useState("");
+	const submitting = React.useRef(false);
+	const resendInFlight = React.useRef(false);
+	const inputId = `${idPrefix}-code`;
+	async function onSubmit(event) {
+		event.preventDefault();
+		if (submitting.current) return;
+		submitting.current = true;
+		onSubmitStart?.();
+		setLoading(true);
+		setMessage("");
+		try {
+			const trimmed = code.trim();
+			const result = await sendForm(submitUrl, buildSubmitBody ? buildSubmitBody(trimmed) : { code: trimmed }, csrfToken, method);
+			onSuccess?.(result);
+			if (!onSuccess) {
+				const redirect = safeRedirectUrl(result.redirect);
+				if (redirect !== null) window.location.href = redirect;
+			}
+		} catch (error) {
+			setCode("");
+			onError?.(errorMessage(error, "Verification failed", rateLimitMessage));
+		} finally {
+			submitting.current = false;
+			setLoading(false);
+		}
+	}
+	async function resend() {
+		if (!resendUrl || resendInFlight.current) return;
+		resendInFlight.current = true;
+		setResending(true);
+		setMessage("");
+		try {
+			const result = await sendForm(resendUrl, buildResendBody ? buildResendBody() : {}, csrfToken);
+			onResend?.(result);
+			setMessage(typeof result.message === "string" && result.message !== "" ? result.message : resentMessage);
+		} catch (error) {
+			onError?.(errorMessage(error, "Could not resend verification code", rateLimitMessage));
+		} finally {
+			resendInFlight.current = false;
+			setResending(false);
+		}
+	}
+	const form = /* @__PURE__ */ jsxs("form", {
+		className: "space-y-4",
+		onSubmit: (event) => void onSubmit(event),
+		children: [/* @__PURE__ */ jsxs("div", {
+			className: "space-y-1",
+			children: [/* @__PURE__ */ jsx(Label, {
+				htmlFor: inputId,
+				children: codeLabel
+			}), /* @__PURE__ */ jsx(Input, {
+				id: inputId,
+				type: "text",
+				inputMode: "numeric",
+				pattern: `[0-9]{${codeLength}}`,
+				maxLength: codeLength,
+				autoComplete: "one-time-code",
+				required: true,
+				value: code,
+				onChange: (event) => setCode(event.target.value.replace(/\D/g, ""))
+			})]
+		}), /* @__PURE__ */ jsx(Button, {
+			type: "submit",
+			className: "w-full",
+			disabled: loading || code.length !== codeLength,
+			children: loading ? submittingLabel : submitLabel
+		})]
+	});
+	const renderedActions = typeof actions === "function" ? actions({
+		setMessage,
+		busy: loading || resending
+	}) : actions;
+	const footer = /* @__PURE__ */ jsxs("div", {
+		className: "mt-4 space-y-2 text-sm",
+		children: [
+			resendUrl && !hideResend ? /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				className: "w-full",
+				disabled: resending,
+				onClick: () => void resend(),
+				children: resending ? resendingLabel : resendLabel
+			}) : null,
+			renderedActions,
+			message ? /* @__PURE__ */ jsx("p", {
+				role: "status",
+				children: message
+			}) : null,
+			testCodeHint ? /* @__PURE__ */ jsx("p", { children: testCodeHint }) : null
+		]
+	});
+	if (unwrapped) return /* @__PURE__ */ jsxs(Fragment, { children: [
+		header,
+		form,
+		footer
+	] });
+	return /* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardHeader, { children: [
+		header,
+		/* @__PURE__ */ jsx(CardTitle, { children: title }),
+		/* @__PURE__ */ jsx(CardDescription, { children: description ?? `Enter the ${codeLength}-digit code sent to your email address.` })
+	] }), /* @__PURE__ */ jsxs(CardContent, { children: [form, footer] })] });
+}
 // src/passkey-authentication.ts
 const PasskeyAuthenticationContext = React.createContext(null);
 function usePasskeyAuthentication() {
@@ -394,35 +592,7 @@ function PasskeyLoginButton({ endpoints = {}, components, className, disabled = 
 	});
 }
 // src/forms.tsx
-var AuthRequestError = class extends Error {
-	result;
-	constructor(message, result) {
-		super(message);
-		this.result = result;
-		this.name = "AuthRequestError";
-	}
-};
-async function postForm(url, body, csrfToken) {
-	const response = await fetch(url, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			"Accept": "application/json",
-			"X-CSRF-TOKEN": getCsrfToken(csrfToken)
-		},
-		body: JSON.stringify(body)
-	});
-	let decoded;
-	try {
-		decoded = await response.json();
-	} catch {
-		throw new AuthRequestError("The server returned an unexpected response. Please try again.", {});
-	}
-	if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) throw new AuthRequestError("The server returned an unexpected response. Please try again.", {});
-	const result = decoded;
-	if (!response.ok) throw new AuthRequestError(result.message || result.error || "Request failed", result);
-	return result;
-}
+const postForm = sendForm;
 function DefaultRememberMeCheckbox({ checked, onCheckedChange, ...props }) {
 	return /* @__PURE__ */ jsx("input", {
 		...props,
@@ -748,7 +918,7 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 		]
 	}) })] });
 }
-function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName }) {
+function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName, onRedirect, rateLimitMessage = defaultRateLimitMessage }) {
 	const { Button, Input, Label } = resolveAuthComponents(components);
 	const [email, setEmail] = React.useState("");
 	const [loading, setLoading] = React.useState(false);
@@ -762,8 +932,13 @@ function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onErr
 		try {
 			const result = await postForm(endpoints.forgotPassword ?? "/api/auth/forgot-password", { email }, endpoints.csrfToken);
 			onSuccess?.(result);
+			const redirect = safeRedirectUrl(result.redirect);
+			if (redirect !== null) {
+				if (onRedirect) onRedirect(redirect, result);
+				else window.location.assign(redirect);
+			}
 		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Password reset request failed");
+			onError?.(errorMessage(error, "Password reset request failed", rateLimitMessage));
 		} finally {
 			submitting.current = false;
 			setLoading(false);
@@ -899,26 +1074,28 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 		]
 	});
 }
-function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) {
+function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError, method = "POST" }) {
 	const { Button, Input, Label } = resolveAuthComponents(components);
 	const [currentPassword, setCurrentPassword] = React.useState("");
 	const [password, setPassword] = React.useState("");
 	const [passwordConfirmation, setPasswordConfirmation] = React.useState("");
 	const [loading, setLoading] = React.useState(false);
+	const submitting = React.useRef(false);
 	async function onSubmit(event) {
 		event.preventDefault();
-		setLoading(true);
+		if (submitting.current) return;
 		if (password !== passwordConfirmation) {
 			onError?.("New passwords do not match.");
-			setLoading(false);
 			return;
 		}
+		submitting.current = true;
+		setLoading(true);
 		try {
 			const result = await postForm(endpoints.changePassword ?? "/api/change-password", {
 				current_password: currentPassword,
 				password,
 				password_confirmation: passwordConfirmation
-			}, endpoints.csrfToken);
+			}, endpoints.csrfToken, method);
 			setCurrentPassword("");
 			setPassword("");
 			setPasswordConfirmation("");
@@ -926,6 +1103,7 @@ function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) 
 		} catch (error) {
 			onError?.(error instanceof Error ? error.message : "Password change failed");
 		} finally {
+			submitting.current = false;
 			setLoading(false);
 		}
 	}
@@ -985,101 +1163,62 @@ function ChangePasswordForm({ endpoints = {}, components, onSuccess, onError }) 
 		]
 	});
 }
-function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, onSuccess, onError, onReportSuspicious }) {
-	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
+function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, testCodeHint, header, hideResend = false, hideReportSuspicious = false, reportSuspiciousLabel = "This was not me", reportedMessage = "This login attempt has been reported.", rateLimitMessage = null, onSubmitStart, onSuccess, onError, onReportSuspicious, title = "Verify Your Login", ...copy }) {
+	const { Button } = resolveAuthComponents(components);
 	const [currentAttemptToken, setCurrentAttemptToken] = React.useState(attemptToken);
-	const [code, setCode] = React.useState("");
-	const [loading, setLoading] = React.useState(false);
-	const [resending, setResending] = React.useState(false);
-	const [message, setMessage] = React.useState("");
+	const reporting = React.useRef(false);
+	const [reportPending, setReportPending] = React.useState(false);
 	React.useEffect(() => setCurrentAttemptToken(attemptToken), [attemptToken]);
-	async function onSubmit(event) {
-		event.preventDefault();
-		setLoading(true);
-		setMessage("");
-		try {
-			const result = await postForm(endpoints.twoFactorVerify ?? "/api/auth/two-factor/verify", {
-				attempt_token: currentAttemptToken,
-				code: code.trim()
-			}, endpoints.csrfToken);
-			onSuccess?.(result);
-			if (!onSuccess && result.redirect) window.location.href = result.redirect;
-		} catch (error) {
-			setCode("");
-			onError?.(error instanceof Error ? error.message : "Verification failed");
-		} finally {
-			setLoading(false);
-		}
-	}
-	async function resend() {
-		setResending(true);
-		setMessage("");
-		try {
-			const result = await postForm(endpoints.twoFactorResend ?? "/api/auth/two-factor/resend", { attempt_token: currentAttemptToken }, endpoints.csrfToken);
-			if (typeof result.attempt_token === "string") setCurrentAttemptToken(result.attempt_token);
-			setMessage(result.message ?? "A new verification code has been sent.");
-		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Could not resend verification code");
-		} finally {
-			setResending(false);
-		}
-	}
-	async function reportSuspicious() {
+	const hint = testCodeHint !== void 0 ? testCodeHint : appEnv && appEnv !== "production" ? "Dev mode: use 999999 to bypass 2FA." : null;
+	async function reportSuspicious({ setMessage }) {
+		if (reporting.current) return;
+		reporting.current = true;
+		setReportPending(true);
 		const url = endpoints.twoFactorReport?.(currentAttemptToken) ?? `/api/auth/two-factor/report/${encodeURIComponent(currentAttemptToken)}`;
 		try {
 			const result = await postForm(url, {}, endpoints.csrfToken);
-			setMessage(result.message ?? "This login attempt has been reported.");
+			setMessage(typeof result.message === "string" && result.message !== "" ? result.message : reportedMessage);
 			onReportSuspicious?.(result);
 		} catch (error) {
-			onError?.(error instanceof Error ? error.message : "Could not report the login attempt");
+			onError?.(errorMessage(error, "Could not report the login attempt", rateLimitMessage));
+		} finally {
+			reporting.current = false;
+			setReportPending(false);
 		}
 	}
-	return /* @__PURE__ */ jsxs(Card, { children: [/* @__PURE__ */ jsxs(CardHeader, { children: [/* @__PURE__ */ jsx(CardTitle, { children: "Verify Your Login" }), /* @__PURE__ */ jsx(CardDescription, { children: "Enter the 6-digit code sent to your email address." })] }), /* @__PURE__ */ jsxs(CardContent, { children: [/* @__PURE__ */ jsxs("form", {
-		className: "space-y-4",
-		onSubmit: (event) => void onSubmit(event),
-		children: [/* @__PURE__ */ jsxs("div", {
-			className: "space-y-1",
-			children: [/* @__PURE__ */ jsx(Label, {
-				htmlFor: "two-factor-code",
-				children: "Verification Code"
-			}), /* @__PURE__ */ jsx(Input, {
-				id: "two-factor-code",
-				type: "text",
-				inputMode: "numeric",
-				pattern: "[0-9]{6}",
-				maxLength: 6,
-				autoComplete: "one-time-code",
-				required: true,
-				value: code,
-				onChange: (event) => setCode(event.target.value.replace(/\D/g, ""))
-			})]
-		}), /* @__PURE__ */ jsx(Button, {
-			type: "submit",
-			className: "w-full",
-			disabled: loading || code.length !== 6,
-			children: loading ? "Verifying..." : "Verify Code"
-		})]
-	}), /* @__PURE__ */ jsxs("div", {
-		className: "mt-4 space-y-2 text-sm",
-		children: [
-			/* @__PURE__ */ jsx(Button, {
-				type: "button",
-				variant: "outline",
-				className: "w-full",
-				disabled: resending,
-				onClick: () => void resend(),
-				children: resending ? "Sending..." : "Send a new code"
-			}),
-			/* @__PURE__ */ jsx("button", {
-				type: "button",
-				className: "text-sm underline",
-				onClick: () => void reportSuspicious(),
-				children: "This was not me"
-			}),
-			message ? /* @__PURE__ */ jsx("p", { children: message }) : null,
-			appEnv && appEnv !== "production" ? /* @__PURE__ */ jsx("p", { children: "Dev mode: use 999999 to bypass 2FA." }) : null
-		]
-	})] })] });
+	return /* @__PURE__ */ jsx(EmailCodeForm, {
+		...copy,
+		title,
+		components,
+		idPrefix: "two-factor",
+		csrfToken: endpoints.csrfToken,
+		submitUrl: endpoints.twoFactorVerify ?? "/api/auth/two-factor/verify",
+		buildSubmitBody: (code) => ({
+			attempt_token: currentAttemptToken,
+			code
+		}),
+		resendUrl: endpoints.twoFactorResend ?? "/api/auth/two-factor/resend",
+		buildResendBody: () => ({ attempt_token: currentAttemptToken }),
+		onResend: (result) => {
+			if (typeof result.attempt_token === "string") setCurrentAttemptToken(result.attempt_token);
+		},
+		header,
+		hideResend,
+		testCodeHint: hint,
+		rateLimitMessage,
+		onSubmitStart,
+		onSuccess,
+		onError,
+		actions: hideReportSuspicious ? void 0 : (actions) => /* @__PURE__ */ jsx(Button, {
+			type: "button",
+			variant: "link",
+			size: "sm",
+			className: "h-auto px-0 text-sm",
+			disabled: reportPending,
+			onClick: () => void reportSuspicious(actions),
+			children: reportSuspiciousLabel
+		})
+	});
 }
 // src/passkey-section.tsx
 function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
@@ -2510,4 +2649,506 @@ function refusalMessage(status, payload) {
 	if (status === 404) return "That credential no longer exists, or creating credentials is unavailable right now.";
 	return "That action could not be completed.";
 }
-export { ApiCredentialsSection, ChangePasswordForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, ScopePicker, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };
+// src/auth-browser-help.tsx
+const AUTOMATED_AGENTS = /HeadlessChrome|PhantomJS|Prerender|Google-Safety|BingPreview|Barracuda|Mimecast|Proofpoint|SkypeUriPreview/i;
+const IN_APP_BROWSERS = [
+	[/FBAN\/Messenger|MessengerForiOS|MessengerLite/, "Messenger"],
+	[/Instagram/, "Instagram"],
+	[/FBAN|FBAV|FB_IAB|FBIOS/, "Facebook"],
+	[/LinkedInApp/, "LinkedIn"],
+	[/Snapchat/, "Snapchat"],
+	[/Pinterest/, "Pinterest"],
+	[/musical_ly|BytedanceWebview|TikTok/, "TikTok"],
+	[/MicroMessenger/, "WeChat"],
+	[/\bLine\//, "LINE"],
+	[/\bTwitter\b/, "X"],
+	[/\bGSA\//, "Google"],
+	[/Android.*;\s?wv\)/, void 0]
+];
+const IOS_WEBVIEW = /(?:iPhone|iPod|iPad).*AppleWebKit(?!.*Safari\/)/;
+/** Read the current browser's environment. Returns `{}` during server rendering. */
+function readAuthBrowserEnvironment() {
+	if (typeof window === "undefined" || typeof navigator === "undefined") return {};
+	const environment = {
+		userAgent: navigator.userAgent,
+		webdriver: navigator.webdriver === true,
+		cookieEnabled: navigator.cookieEnabled
+	};
+	try {
+		environment.framed = window.self !== window.top;
+	} catch {
+		environment.framed = true;
+	}
+	environment.cookiesWritable = probeCookies();
+	try {
+		environment.standalone = navigator.standalone === true || typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches;
+	} catch {
+		environment.standalone = false;
+	}
+	try {
+		const key = "__bwh_auth_storage_probe";
+		window.localStorage.setItem(key, "1");
+		window.localStorage.removeItem(key);
+		environment.storageAvailable = true;
+	} catch {
+		environment.storageAvailable = false;
+	}
+	return environment;
+}
+function probeCookies() {
+	if (typeof document === "undefined") return true;
+	const name = "__bwh_auth_cookie_probe";
+	const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+	try {
+		document.cookie = `${name}=1; path=/; SameSite=Lax${secure}`;
+		const written = document.cookie.split(";").some((part) => part.trim() === `${name}=1`);
+		document.cookie = `${name}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secure}`;
+		return written;
+	} catch {
+		return false;
+	}
+}
+/** Name the conditions in `environment` that are likely to break sign-in, most fundamental first. */
+function detectAuthBrowserIssues(environment = readAuthBrowserEnvironment()) {
+	const issues = [];
+	const userAgent = environment.userAgent ?? "";
+	if (environment.webdriver === true || AUTOMATED_AGENTS.test(userAgent)) issues.push({ kind: "automated" });
+	if (environment.framed === true) issues.push({ kind: "framed" });
+	const inApp = IN_APP_BROWSERS.find(([pattern]) => pattern.test(userAgent));
+	if (inApp) issues.push(inApp[1] === void 0 ? { kind: "in-app-browser" } : {
+		kind: "in-app-browser",
+		app: inApp[1]
+	});
+	else if (environment.standalone !== true && IOS_WEBVIEW.test(userAgent)) issues.push({ kind: "in-app-browser" });
+	if (environment.cookieEnabled === false || environment.cookiesWritable === false) issues.push({ kind: "cookies-disabled" });
+	if (environment.storageAvailable === false) issues.push({ kind: "storage-unavailable" });
+	return issues;
+}
+function defaultCopy(issue) {
+	switch (issue.kind) {
+		case "automated": return {
+			title: "This page was opened automatically",
+			body: "Email security scanners and link previews can open sign-in links before you do, which may use them up. If your link no longer works, request a new one and open it yourself."
+		};
+		case "framed": return {
+			title: "This page is shown inside another page",
+			body: "Signing in may not work in a preview or embedded view. Open this page in its own browser tab."
+		};
+		case "in-app-browser": return {
+			title: issue.app ? `You are using ${issue.app}'s built-in browser` : "You are using an in-app browser",
+			body: "Signing in may not work here, and you may not stay signed in. Open this page in your usual browser: use the app's menu and choose to open in the browser, or copy the link and paste it there."
+		};
+		case "cookies-disabled": return {
+			title: "Cookies are blocked",
+			body: "Signing in needs cookies for this site. Allow cookies in your browser settings, then reload this page."
+		};
+		case "storage-unavailable": return {
+			title: "This browser is blocking site storage",
+			body: "Some sign-in steps may not work in a private or restricted window. If you have trouble, try a regular browser window."
+		};
+	}
+}
+/**
+* Guidance for browsers and contexts that commonly break sign-in links and flows.
+*
+* Detection runs after mount, so server rendering and the first client render show
+* nothing and hydrate identically. Nothing renders when no issue applies.
+*/
+function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore = [], messages = {}, url, className, onDetect }) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	const { Button, Alert } = components;
+	const [detected, setDetected] = React.useState([]);
+	const [copyState, setCopyState] = React.useState("idle");
+	const onDetectRef = React.useRef(onDetect);
+	onDetectRef.current = onDetect;
+	const environmentKey = environment ? JSON.stringify(environment) : "";
+	React.useEffect(() => {
+		if (givenIssues !== void 0) return;
+		const found = detectAuthBrowserIssues(environment ?? readAuthBrowserEnvironment());
+		setDetected(found);
+		onDetectRef.current?.(found);
+	}, [givenIssues === void 0, environmentKey]);
+	const shown = (givenIssues ?? detected).filter((issue) => !ignore.includes(issue.kind));
+	if (shown.length === 0) return null;
+	function targetUrl() {
+		return url ?? (typeof window !== "undefined" ? window.location.href : "");
+	}
+	async function copyLink() {
+		try {
+			await navigator.clipboard.writeText(targetUrl());
+			setCopyState("copied");
+		} catch {
+			setCopyState("failed");
+		}
+	}
+	function action(issue) {
+		switch (issue.kind) {
+			case "framed": return /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => window.open(targetUrl(), "_blank", "noopener,noreferrer"),
+				children: "Open in a new tab"
+			});
+			case "in-app-browser": return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => void copyLink(),
+				children: copyState === "copied" ? "Link copied" : "Copy link"
+			}), copyState === "failed" ? /* @__PURE__ */ jsx("p", {
+				className: "text-sm",
+				children: "Copying was blocked. Copy the address from the address bar instead."
+			}) : null] });
+			case "cookies-disabled": return /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => window.location.reload(),
+				children: "Reload"
+			});
+			default: return null;
+		}
+	}
+	return /* @__PURE__ */ jsx("div", {
+		className: className ?? "space-y-3",
+		"data-auth-browser-help": "",
+		children: shown.map((issue) => {
+			const fallback = defaultCopy(issue);
+			const override = messages[issue.kind];
+			const copy = {
+				title: override?.title ?? fallback.title,
+				body: override?.body ?? fallback.body
+			};
+			const content = /* @__PURE__ */ jsxs("div", {
+				className: "space-y-2",
+				children: [
+					/* @__PURE__ */ jsx("p", {
+						className: "font-medium",
+						children: copy.title
+					}),
+					/* @__PURE__ */ jsx("p", {
+						className: "text-sm",
+						children: copy.body
+					}),
+					action(issue)
+				]
+			});
+			return Alert ? /* @__PURE__ */ jsx(Alert, {
+				"data-issue": issue.kind,
+				children: content
+			}, issue.kind) : /* @__PURE__ */ jsx("div", {
+				role: "status",
+				"data-issue": issue.kind,
+				children: content
+			}, issue.kind);
+		})
+	});
+}
+// src/sign-in-history.tsx
+/** The events `SignInHistory` shows by default: sign-in attempts and their second factor. */
+const SIGN_IN_AUDIT_EVENTS = [
+	"login_succeeded",
+	"login_failed",
+	"login_blocked",
+	"passkey_login_succeeded",
+	"passkey_login_failed",
+	"two_factor_succeeded",
+	"two_factor_failed",
+	"two_factor_reported_suspicious"
+];
+const DEFAULT_EVENT_LABELS = {
+	login_succeeded: "Signed in",
+	login_failed: "Sign-in failed",
+	login_blocked: "Sign-in blocked",
+	logged_out: "Signed out",
+	two_factor_challenge_created: "Verification code sent",
+	two_factor_succeeded: "Verification code accepted",
+	two_factor_failed: "Verification code rejected",
+	two_factor_reported_suspicious: "Reported as not me",
+	passkey_registered: "Passkey added",
+	passkey_deleted: "Passkey removed",
+	passkey_login_succeeded: "Signed in with a passkey",
+	passkey_login_failed: "Passkey sign-in failed",
+	password_reset_requested: "Password reset requested",
+	password_reset_completed: "Password reset",
+	password_changed: "Password changed"
+};
+const DEFAULT_METHOD_LABELS = {
+	password: "Password",
+	passkey: "Passkey",
+	two_factor: "Email code"
+};
+function isNullableString(value) {
+	return value === null || typeof value === "string";
+}
+function parseEntry(value) {
+	if (typeof value !== "object" || value === null) return null;
+	const row = value;
+	if (typeof row.id !== "number" || typeof row.event !== "string") return null;
+	const metadata = typeof row.metadata === "object" && row.metadata !== null && !Array.isArray(row.metadata) ? row.metadata : null;
+	const location = typeof row.location === "string" ? row.location : typeof metadata?.location === "string" ? metadata.location : null;
+	return {
+		id: row.id,
+		user_id: typeof row.user_id === "number" ? row.user_id : null,
+		acting_user_id: typeof row.acting_user_id === "number" ? row.acting_user_id : null,
+		email: isNullableString(row.email) ? row.email : null,
+		event: row.event,
+		auth_method: isNullableString(row.auth_method) ? row.auth_method : null,
+		succeeded: row.succeeded === true || row.succeeded === 1,
+		reason: isNullableString(row.reason) ? row.reason : null,
+		ip_address: isNullableString(row.ip_address) ? row.ip_address : null,
+		user_agent: isNullableString(row.user_agent) ? row.user_agent : null,
+		session_id: isNullableString(row.session_id) ? row.session_id : null,
+		is_suspicious: row.is_suspicious === true || row.is_suspicious === 1,
+		metadata,
+		created_at: isNullableString(row.created_at) ? row.created_at : null,
+		updated_at: isNullableString(row.updated_at) ? row.updated_at : null,
+		location
+	};
+}
+/**
+* Validate an audit-log response into a page that is safe to render, or `null` if it is not one.
+* Malformed rows are dropped rather than failing the whole page.
+*/
+function parseAuthAuditLogPage(payload) {
+	if (typeof payload !== "object" || payload === null || !Array.isArray(payload.data)) return null;
+	const page = payload;
+	const data = page.data.flatMap((row) => {
+		const entry = parseEntry(row);
+		return entry === null ? [] : [entry];
+	});
+	const number = (value, fallback) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+	const currentPage = number(page.current_page, 1);
+	return {
+		current_page: currentPage,
+		data,
+		last_page: number(page.last_page, currentPage),
+		per_page: number(page.per_page, data.length),
+		total: number(page.total, data.length),
+		from: typeof page.from === "number" ? page.from : null,
+		to: typeof page.to === "number" ? page.to : null,
+		next_page_url: typeof page.next_page_url === "string" ? page.next_page_url : null,
+		prev_page_url: typeof page.prev_page_url === "string" ? page.prev_page_url : null
+	};
+}
+function withQuery(url, params) {
+	const query = new URLSearchParams(params).toString();
+	const hashIndex = url.indexOf("#");
+	const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+	return `${base}${base.includes("?") ? "&" : "?"}${query}`;
+}
+function refusal(status, payload) {
+	if (status === 401 || status === 419) return "Your session has expired. Reload the page and sign in again.";
+	if (status === 404) return "Sign-in history is not available.";
+	if (status === 403) return "You do not have permission to view this sign-in history.";
+	const message = typeof payload === "object" && payload !== null ? payload.message : void 0;
+	return typeof message === "string" && message !== "" ? message : "Sign-in history could not be loaded.";
+}
+async function loadPage(url, request) {
+	const unreachable = "The server could not be reached. Check the connection and try again.";
+	let status;
+	let payload;
+	if (request) {
+		let result;
+		try {
+			result = await request(url);
+		} catch {
+			return {
+				ok: false,
+				message: unreachable
+			};
+		}
+		if (!result.ok) return {
+			ok: false,
+			message: result.message
+		};
+		status = result.status;
+		payload = result.payload;
+	} else {
+		let response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				credentials: "same-origin",
+				headers: {
+					Accept: "application/json",
+					"X-Requested-With": "XMLHttpRequest"
+				}
+			});
+		} catch {
+			return {
+				ok: false,
+				message: unreachable
+			};
+		}
+		status = response.status;
+		payload = await response.json().catch(() => null);
+		if (!response.ok) return {
+			ok: false,
+			message: refusal(status, payload)
+		};
+	}
+	const page = parseAuthAuditLogPage(payload);
+	return page === null ? {
+		ok: false,
+		message: "The server returned an unexpected response. Please try again."
+	} : {
+		ok: true,
+		page
+	};
+}
+function defaultFormatTime(iso) {
+	const date = new Date(iso);
+	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+/**
+* The signed-in person's recent sign-in activity, read from auth-laravel's audit-log
+* endpoint (`GET /api/auth/audit-log`, enabled by `bherila-auth.audit.routes_enabled`,
+* session-authenticated). Newest first, with "Load more" for older pages.
+*/
+function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, events = SIGN_IN_AUDIT_EVENTS, request, formatTime = defaultFormatTime, eventLabels = {}, methodLabels = {}, emptyMessage = "No sign-in activity yet.", label = "Sign-in history", className, onError }) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	const { Button, Alert, Badge } = components;
+	const [rows, setRows] = React.useState([]);
+	const [page, setPage] = React.useState(null);
+	const [loading, setLoading] = React.useState(true);
+	const [error, setError] = React.useState(null);
+	const size = Math.min(Math.max(Math.trunc(perPage) || 20, 1), 100);
+	const generation = React.useRef(0);
+	const context = React.useRef({
+		request,
+		onError
+	});
+	context.current = {
+		request,
+		onError
+	};
+	const load = React.useCallback(async (pageNumber) => {
+		generation.current += 1;
+		const mine = generation.current;
+		setLoading(true);
+		setError(null);
+		const result = await loadPage(withQuery(url, {
+			per_page: String(size),
+			page: String(pageNumber)
+		}), context.current.request);
+		if (mine !== generation.current) return;
+		setLoading(false);
+		if (!result.ok) {
+			setError(result.message);
+			context.current.onError?.(result.message);
+			return;
+		}
+		setPage(result.page);
+		setRows((current) => {
+			if (pageNumber === 1) return result.page.data;
+			const seen = new Set(current.map((row) => row.id));
+			return [...current, ...result.page.data.filter((row) => !seen.has(row.id))];
+		});
+	}, [url, size]);
+	React.useEffect(() => {
+		setRows([]);
+		setPage(null);
+		load(1);
+		return () => {
+			generation.current += 1;
+		};
+	}, [load]);
+	const shown = events === "all" ? rows : rows.filter((row) => events.includes(row.event));
+	const showLocation = shown.some((row) => row.location);
+	const hasMore = page !== null && page.current_page < page.last_page;
+	const nextPage = page === null ? 1 : page.current_page + 1;
+	const tag = (text, kind) => Badge ? /* @__PURE__ */ jsx(Badge, {
+		"data-kind": kind,
+		children: text
+	}) : /* @__PURE__ */ jsx("span", {
+		"data-kind": kind,
+		children: text
+	});
+	const errorView = error === null ? null : Alert ? /* @__PURE__ */ jsx(Alert, { children: error }) : /* @__PURE__ */ jsx("p", {
+		role: "alert",
+		children: error
+	});
+	return /* @__PURE__ */ jsxs("div", {
+		className: className ?? "space-y-3",
+		children: [
+			page === null && loading ? /* @__PURE__ */ jsx("p", {
+				role: "status",
+				children: "Loading sign-in history..."
+			}) : null,
+			page !== null && shown.length === 0 && !hasMore ? /* @__PURE__ */ jsx("p", { children: emptyMessage }) : null,
+			shown.length > 0 ? /* @__PURE__ */ jsx("div", {
+				className: "overflow-x-auto",
+				children: /* @__PURE__ */ jsxs("table", {
+					className: "w-full text-sm",
+					"aria-label": label,
+					children: [/* @__PURE__ */ jsx("thead", { children: /* @__PURE__ */ jsxs("tr", { children: [
+						/* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Time"
+						}),
+						/* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Activity"
+						}),
+						/* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Method"
+						}),
+						/* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "IP address"
+						}),
+						showLocation ? /* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Location"
+						}) : null,
+						/* @__PURE__ */ jsx("th", {
+							scope: "col",
+							className: "text-left",
+							children: "Result"
+						})
+					] }) }), /* @__PURE__ */ jsx("tbody", { children: shown.map((row) => /* @__PURE__ */ jsxs("tr", {
+						"data-event": row.event,
+						children: [
+							/* @__PURE__ */ jsx("td", { children: row.created_at ? /* @__PURE__ */ jsx("time", {
+								dateTime: row.created_at,
+								children: formatTime(row.created_at)
+							}) : "—" }),
+							/* @__PURE__ */ jsx("td", { children: eventLabels[row.event] ?? DEFAULT_EVENT_LABELS[row.event] ?? row.event }),
+							/* @__PURE__ */ jsx("td", { children: row.auth_method ? methodLabels[row.auth_method] ?? DEFAULT_METHOD_LABELS[row.auth_method] ?? row.auth_method : "—" }),
+							/* @__PURE__ */ jsx("td", { children: row.ip_address ?? "—" }),
+							showLocation ? /* @__PURE__ */ jsx("td", { children: row.location ?? "—" }) : null,
+							/* @__PURE__ */ jsx("td", { children: /* @__PURE__ */ jsxs("span", {
+								className: "inline-flex flex-wrap gap-1",
+								children: [row.event === "login_blocked" ? tag("Blocked", "blocked") : tag(row.succeeded ? "Succeeded" : "Failed", row.succeeded ? "succeeded" : "failed"), row.is_suspicious ? tag("Flagged", "suspicious") : null]
+							}) })
+						]
+					}, row.id)) })]
+				})
+			}) : null,
+			errorView,
+			error !== null ? /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				onClick: () => void load(nextPage),
+				children: "Try again"
+			}) : hasMore ? /* @__PURE__ */ jsx(Button, {
+				type: "button",
+				variant: "outline",
+				size: "sm",
+				disabled: loading,
+				onClick: () => void load(nextPage),
+				children: loading ? "Loading..." : "Load more"
+			}) : null
+		]
+	});
+}
+export { ApiCredentialsSection, AuthBrowserHelp, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, SIGN_IN_AUDIT_EVENTS, ScopePicker, SignInHistory, SignupForm, TwoFactorForm, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, detectAuthBrowserIssues, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, parseAuthAuditLogPage, readAuthBrowserEnvironment, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, withScopes, withoutScopes };

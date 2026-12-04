@@ -20,9 +20,12 @@ The companion Laravel API package is
 - `ResetPasswordForm`
 - `ChangePasswordForm`
 - `TwoFactorForm`
+- `EmailCodeForm`
 - `PasskeyLoginButton`
 - `PasskeySection`
 - `ApiCredentialsSection`
+- `AuthBrowserHelp`
+- `SignInHistory`
 
 Applications that sign people in through the identity provider
 ([Auth Manager](https://github.com/bherila/auth-manager), with auth-laravel's relying-party
@@ -248,7 +251,8 @@ CSRF overrides remain available through `endpoints`.
 
 ## Password Change
 
-`ChangePasswordForm` is intended for authenticated settings pages or dialogs. The consuming app owns the wrapper and backend endpoint; the form posts to `/api/change-password` by default and accepts `endpoints.changePassword` for apps that use a different route.
+`ChangePasswordForm` is intended for authenticated settings pages or dialogs. The consuming app owns the wrapper and backend endpoint; the form posts to `/api/change-password` by default and accepts `endpoints.changePassword` for apps that use a different route. `method` (`'POST'`, `'PUT'` or `'PATCH'`, default `'POST'`) matches
+an app route that expects another verb. Duplicate submissions are ignored while a request is pending.
 
 ```tsx
 <ChangePasswordForm
@@ -258,6 +262,131 @@ CSRF overrides remain available through `endpoints`.
   onError={setError}
 />
 ```
+
+## Password reset redirects and throttling
+
+When the forgot-password response carries a `redirect` URL — for example an application whose
+account recovery happens at an identity provider — `PasswordResetRequestForm` calls `onSuccess` and
+then goes there with `window.location.assign`. Pass `onRedirect(url, result)` to navigate yourself
+instead. Only http(s) URLs, or URLs relative to the page, are followed or passed to `onRedirect`;
+anything else (`javascript:`, `data:`) is ignored. Servers that send no `redirect` behave as before.
+
+An HTTP 429 is reported through `onError` as "Too many attempts. Please try again in N seconds."
+using the `Retry-After` header (seconds or an HTTP date), or without a number when there is none.
+`rateLimitMessage={(seconds) => ...}` replaces the wording; `rateLimitMessage={null}` passes the
+server's own message through.
+
+## Email codes: `TwoFactorForm` and `EmailCodeForm`
+
+`TwoFactorForm` keeps its props, endpoints and request bodies. New optional props:
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `header` | none | Content above the title, e.g. a logo. |
+| `title`, `description`, `codeLabel`, `submitLabel`, `submittingLabel`, `resendLabel`, `resendingLabel`, `resentMessage` | current copy | Override the text. |
+| `reportSuspiciousLabel`, `reportedMessage` | current copy | Override the "This was not me" action and its confirmation. |
+| `hideResend`, `hideReportSuspicious` | `false` | Hide "Send a new code" or "This was not me". |
+| `testCodeHint` | derived from `appEnv` | The fixed-test-code hint; `null` or `''` shows nothing. |
+| `rateLimitMessage` | `null` (server message) | Format a 429 from `Retry-After`. |
+| `onSubmitStart` | none | Clear app messages when a code is submitted. |
+
+`appEnv` is **deprecated**: it still shows "Dev mode: use 999999 to bypass 2FA." when it is set to
+anything but `production` and `testCodeHint` is undefined. Prefer passing the hint explicitly from
+the server's configuration, so the page never guesses whether a test code is enabled.
+
+Submitting is guarded synchronously: two fast clicks or Enter presses send one request, as do
+repeated resend and report clicks. "This was not me" now renders with your injected `Button`
+(`variant="link"`, `size="sm"`) instead of a raw `<button>`.
+
+`EmailCodeForm` is the general form `TwoFactorForm` is built on, for any code sent by email: a step-up
+before a sensitive action, re-verifying an address, and so on. It assumes no `attempt_token`; the
+endpoint and bodies are yours.
+
+```tsx
+import { EmailCodeForm } from 'bwh-auth';
+
+<EmailCodeForm
+  components={getShadcnComponents()}
+  csrfToken={csrfToken}
+  submitUrl="/account/step-up/verify"
+  buildSubmitBody={(code) => ({ challenge: challengeId, code })}
+  resendUrl="/account/step-up/resend"          // omit to hide the resend button
+  buildResendBody={() => ({ challenge: challengeId })}
+  title="Confirm it's you"
+  header={<ShieldIcon />}
+  unwrapped={false}                             // true: render without the card, e.g. inside a dialog
+  onSuccess={() => continueSensitiveAction()}
+  onError={setError}
+/>
+```
+
+Other props: `method` (`'POST'`/`'PUT'`/`'PATCH'`), `codeLength` (default 6, digits only), `idPrefix`
+(default `email-code`; the input is `${idPrefix}-code`), `hideResend`, `testCodeHint`,
+`rateLimitMessage` (defaults to the Retry-After message above), `onSubmitStart`, `onResend(result)`
+and `actions` — extra content after the resend button, or a function receiving
+`{ setMessage, busy }` to drive the status line. Without `onSuccess`, an http(s) `redirect` in the
+response is followed. A failed code clears the input.
+
+## Browser help: `AuthBrowserHelp`
+
+`AuthBrowserHelp` explains conditions that commonly break sign-in links and flows, using your
+`Button` and, when given, `Alert` (otherwise a `<div role="status">`):
+
+| Issue | Detected from | Guidance and action |
+| --- | --- | --- |
+| `automated` | `navigator.webdriver`, or a headless/scanner user agent | The link may have been opened by an email security scanner or preview; request a new one. |
+| `framed` | `window.self !== window.top` | The page is in a preview pane or embedded view; **Open in a new tab**. |
+| `in-app-browser` | Known in-app user-agent tokens, Android WebView (`; wv)`), or an iOS webview without a `Safari/` token (not when running as an installed web app) | Open the page in the usual browser; **Copy link**. Names the host app when it is recognised. |
+| `cookies-disabled` | `navigator.cookieEnabled === false`, or a short-lived test cookie that cannot be set and read | Allow cookies, then **Reload**. |
+| `storage-unavailable` | `localStorage` cannot be written | Try a regular browser window. |
+
+```tsx
+import { AuthBrowserHelp } from 'bwh-auth';
+
+<AuthBrowserHelp components={{ Button, Alert }} ignore={['storage-unavailable']} />
+```
+
+Detection runs after mount, so server rendering and the first client render output nothing and
+hydrate identically; nothing renders when no issue applies. It has no dependencies. Props:
+`issues` (show these instead of detecting, e.g. from a server-side check), `environment` (detect
+from given values), `ignore`, `messages` (per-kind `{ title, body }`), `url` (the address to copy or
+open; default the current page), `className` and `onDetect(issues)`.
+`detectAuthBrowserIssues(environment?)` and `readAuthBrowserEnvironment()` are exported for apps
+that want the signal without the UI — for example, to require a click instead of auto-submitting a
+sign-in link when `automated` is detected. These are heuristics: user agents can be spoofed or
+change, so use them for guidance, never for access decisions.
+
+## Sign-in history: `SignInHistory`
+
+`SignInHistory` lists the signed-in person's recent sign-in activity from auth-laravel's audit-log
+endpoint. The endpoint exists only when the app sets `bherila-auth.audit.routes_enabled` (and the
+`database` audit driver, so there is something to read):
+
+- `GET /api/auth/audit-log` (under `bherila-auth.routes.prefix`), behind the `auth` middleware and an
+  active account, so the request carries the session cookie.
+- Query: `per_page` (1–100, default 20) and `page`.
+- Response: Laravel's paginator (`current_page`, `last_page`, `per_page`, `total`, `next_page_url`,
+  ..., `data`), newest first. Each row is an `AuthAuditLogEntry`: `id`, `event`, `auth_method`
+  (`password`, `passkey`, `two_factor` or `null`), `succeeded`, `reason`, `ip_address` (text),
+  `user_agent`, `is_suspicious`, `metadata`, `created_at`, and the other audit columns.
+
+```tsx
+import { SignInHistory } from 'bwh-auth';
+
+<SignInHistory components={{ Button, Alert, Badge }} />
+```
+
+It shows time, activity, method, IP address and result (with a "Flagged" badge for rows marked
+suspicious), plus a Location column when a row carries `location` or `metadata.location` — the
+package's server sends neither, so that is for apps that add one. By default only sign-in events
+(`SIGN_IN_AUDIT_EVENTS`: password, passkey and email-code attempts, blocked attempts and "not me"
+reports) are listed; `events="all"` shows everything recorded. It has loading, empty (`emptyMessage`)
+and error states; a 401/419 reads "Your session has expired...", a 404 "Sign-in history is not
+available.", and **Try again** retries. **Load more** fetches older pages. Other props: `url`,
+`perPage`, `formatTime(iso)`, `eventLabels`, `methodLabels`, `label` (the table's accessible name),
+`className`, `onError` and `request(url)` to send the GET through your own HTTP client (resolve
+`{ ok: true, status, payload }` with the paginator body, or `{ ok: false, status, message }`).
+`parseAuthAuditLogPage(payload)` validates a response for apps that render their own view.
 
 ## API credentials
 
@@ -328,6 +457,7 @@ Auth forms default to the Laravel package API routes where the Laravel package o
 - `POST /api/auth/two-factor/verify`
 - `POST /api/auth/two-factor/resend`
 - `POST /api/auth/two-factor/report/:token`
+- `GET /api/auth/audit-log` (`SignInHistory`; requires `bherila-auth.audit.routes_enabled`)
 
 Passkey components default to the Laravel package routes:
 

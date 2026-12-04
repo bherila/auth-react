@@ -1,0 +1,47 @@
+# Changelog
+
+Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
+and on the GitHub releases page.
+
+## Unreleased
+
+All changes are additive: new optional props and new exports. Omitted props keep the current
+behaviour, apart from the fixes listed under "Changed".
+
+### Added
+
+- `EmailCodeForm`: a general form for a code sent by email (step-up, re-verification) with a
+  configurable `submitUrl`, `buildSubmitBody`, `method`, optional `resendUrl`/`buildResendBody`,
+  overridable copy, `header`, `actions`, `unwrapped`, `codeLength`, `idPrefix`, `testCodeHint`,
+  `rateLimitMessage`, `onSubmitStart`, `onSuccess`, `onError` and `onResend`. Types
+  `EmailCodeFormProps`, `EmailCodeFormCopy` and `EmailCodeFormActions`.
+- `TwoFactorForm`: optional `header`, copy overrides (`title`, `description`, `codeLabel`,
+  `submitLabel`, `submittingLabel`, `resendLabel`, `resendingLabel`, `resentMessage`,
+  `reportSuspiciousLabel`, `reportedMessage`), `hideResend`, `hideReportSuspicious`,
+  `testCodeHint`, `rateLimitMessage` and `onSubmitStart`. `TwoFactorFormProps` is now exported.
+- `PasswordResetRequestForm`: follows an http(s) `redirect` in the response, or calls the new
+  `onRedirect(url, result)`; explains HTTP 429 using `Retry-After` (`rateLimitMessage` to reword,
+  `null` for the server's message).
+- `ChangePasswordForm`: `method` (`'POST' | 'PUT' | 'PATCH'`, default `'POST'`).
+  `ChangePasswordFormProps` and `AuthFormMethod` are exported.
+- `AuthBrowserHelp`, `detectAuthBrowserIssues` and `readAuthBrowserEnvironment`: SSR-safe
+  guidance for automated/scanner browsers, framed previews, in-app browsers, blocked cookies and
+  blocked storage. Types `AuthBrowserIssue`, `AuthBrowserIssueKind`, `AuthBrowserEnvironment`,
+  `AuthBrowserHelpProps`, `AuthBrowserHelpCopy` and `AuthBrowserHelpComponents`.
+- `SignInHistory`, `parseAuthAuditLogPage` and `SIGN_IN_AUDIT_EVENTS` for auth-laravel's
+  `GET /api/auth/audit-log`. Types `AuthAuditEvent`, `AuthAuditLogEntry`, `AuthAuditLogPage`,
+  `SignInHistoryProps`, `SignInHistoryComponents` and `SignInHistoryRequest`.
+
+### Changed
+
+- `TwoFactorForm` ignores a second submit, resend or "This was not me" click while one is pending,
+  and renders "This was not me" with the injected `Button` (`variant="link"`) instead of a raw
+  `<button>`. The status line has `role="status"`.
+- `ChangePasswordForm` ignores a second submit while one is pending.
+- `TwoFactorForm` follows a response `redirect` only when it is an http(s) URL or relative to the
+  page.
+
+### Deprecated
+
+- `TwoFactorForm`'s `appEnv`. Pass `testCodeHint` instead; `appEnv` keeps working when
+  `testCodeHint` is undefined.

@@ -1,4 +1,5 @@
 export * from './forms';
+export * from './email-code-form';
 export * from './passkey-login-button';
 export * from './passkey-section';
 export * from './relying-applications';
@@ -7,3 +8,5 @@ export * from './webauthn-utils';
 export * from './api-credentials-section';
 export * from './scope-picker';
 export * from './scope-selection';
+export * from './auth-browser-help';
+export * from './sign-in-history';

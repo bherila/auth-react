@@ -18,7 +18,8 @@ Covered package capabilities:
 - Signup form behavior, including custom fields and passwordless signup support hooks.
 - Password reset request and reset password forms.
 - Password change form.
-- Email 2FA form.
+- Email 2FA form and the general email-code form (`EmailCodeForm`).
+- Browser-context guidance (`AuthBrowserHelp`) and the sign-in history view (`SignInHistory`).
 - Passkey management UI and browser helpers for passkey registration and authentication.
 - Type-safe component injection for app-owned UI controls.
 
@@ -64,6 +65,9 @@ React components and helpers:
 - `ResetPasswordForm`
 - `ChangePasswordForm`
 - `TwoFactorForm`
+- `EmailCodeForm`
+- `AuthBrowserHelp`
+- `SignInHistory`
 - `PasskeyLoginButton`
 - `PasskeySection`
 - `authenticateWithPasskey()`
@@ -80,6 +84,8 @@ Default backend endpoints used by components:
 - `POST /api/change-password`
 - `POST /api/auth/two-factor/verify`
 - `POST /api/auth/two-factor/resend`
+- `POST /api/auth/two-factor/report/{token}`
+- `GET /api/auth/audit-log` (`SignInHistory`; only when the app enables the audit routes)
 - `GET /api/passkeys`
 - `POST /api/passkeys/register/options`
 - `POST /api/passkeys/register`
@@ -87,7 +93,7 @@ Default backend endpoints used by components:
 - `POST /api/passkeys/auth/options`
 - `POST /api/passkeys/auth`
 
-The `/api/auth/two-factor/report/{token}` endpoint exposed by `bherila/auth-laravel` is **not** wrapped by this package — it is followed via a link in the 2FA email and rendered by an app-owned page, so its threat surface is covered by the Laravel threat model only.
+`TwoFactorForm`'s "This was not me" action posts to `/api/auth/two-factor/report/{token}`. The same endpoint's GET page, reached from the link in the 2FA email, is rendered by the Laravel package and covered by its threat model. `EmailCodeForm` posts only to the URLs its consumer passes.
 
 ## Key assumptions
 
@@ -107,7 +113,9 @@ The `/api/auth/two-factor/report/{token}` endpoint exposed by `bherila/auth-lara
 | CSRF token missing or stale | Auth request fails or consumer disables CSRF to make it work. | `getCsrfToken()` reads explicit config first and then `meta[name="csrf-token"]`. | Include CSRF meta tag in app pages or pass `csrfToken` explicitly; keep server CSRF enabled. |
 | XSS steals typed credentials | Malicious script reads form fields or CSRF token. | Package does not use `dangerouslySetInnerHTML`; values are bound through React state, not the DOM. | Enforce CSP (no `unsafe-inline`/`unsafe-eval`), avoid unsafe scripts, sanitize app content, audit injected components. |
 | Malicious injected components | App-provided Button/Input/Label components exfiltrate auth data or break semantics. | **None at runtime.** Component injection is typed at compile time, but TypeScript types are erased — there is no runtime check that an injected component is trustworthy. The boundary is entirely a consumer responsibility. | Inject only reviewed first-party components; keep the shared injection helpers in trusted code; never accept injected components from runtime config or feature flags. |
-| Open redirect after auth | Server returns attacker-controlled redirect and UI follows it. | UI follows server `redirect` value. The package does not currently restrict redirect targets to relative URLs as a UI-side defense in depth. | Server must validate redirect targets; prefer relative redirects. Consider tightening the UI to refuse non-relative redirects unless an allowlist is configured. |
+| Open redirect after auth | Server returns attacker-controlled redirect and UI follows it. | `LoginForm` and `SignupForm` follow the server `redirect` value as given. `TwoFactorForm`, `EmailCodeForm` and `PasswordResetRequestForm` follow (or pass to `onRedirect`) only http(s) URLs or URLs relative to the page, so a `javascript:` or `data:` value never runs; they do not restrict the destination's origin, because a reset redirect may legitimately point at an identity provider. | Server must validate redirect targets; prefer relative redirects or an allowlisted provider origin. |
+| Misleading browser-context guidance | `AuthBrowserHelp` misses a scanner or webview, or flags an ordinary browser, because user agents are spoofable and change. | Detection is advisory only: it renders guidance and calls `onDetect`; it grants and blocks nothing. It probes with a short-lived first-party cookie and `localStorage` key, both removed immediately. | Never base an access decision on `detectAuthBrowserIssues`; keep one-time links safe against prefetching on the server (e.g. require a POST or a click to consume them). |
+| Sign-in history disclosure | `SignInHistory` shows IP addresses, methods and outcomes. | It reads only the session-authenticated, own-account endpoint and renders values as text. | Enable the audit routes only for apps that want them; keep the endpoint scoped to the signed-in account. |
 | Passkey prompt confusion | Conditional UI or explicit button triggers a passkey prompt in unexpected contexts (iframes, popovers, hidden flows). | Helper functions (`authenticateWithPasskey`, `registerPasskey`) do not auto-trigger — they require explicit calls. **Note:** `LoginForm` *does* automatically start a conditional-mediation request on mount when the browser supports it, which surfaces a passkey hint in the email field's autofill UI. The form gates this on `isConditionalMediationAvailable()` and uses `AbortSignal` to cancel on unmount. | Mount `LoginForm` only on intended login pages; never embed it in iframeable or third-party-host contexts. Provide an `AbortController` or unmount path so the conditional request does not outlive the page. |
 | WebAuthn ceremony tampering | UI incorrectly encodes/decodes challenge or credential bytes. | Helpers base64url-decode challenges/IDs and base64url-encode credential responses without re-encoding through any lossy intermediate. | Keep helpers updated with the backend package and test after every `web-auth/webauthn-lib` upgrade. |
 | Passwordless signup partial completion | User account is created, then passkey registration is canceled. | Helper exposes errors and abort detection so apps can show recovery/continue paths. | App should explain that the account exists, provide dashboard/settings recovery, and support email password reset. |

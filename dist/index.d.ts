@@ -54,6 +54,8 @@ export interface AuthJsonResponse {
   attempt_token?: string;
   [key: string]: unknown;
 }
+/** HTTP methods the JSON auth forms may send. */
+export type AuthFormMethod = 'POST' | 'PUT' | 'PATCH';
 export type AuthButtonVariant = 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link';
 export type AuthButtonSize = 'default' | 'sm' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg';
 export type AuthButtonComponentProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -107,6 +109,72 @@ export type AuthButtonComponent = AuthComponentSet['Button'];
 export type AuthComponentSuperset = AuthComponentSet & Record<string, React.ComponentType<any>>;
 export type AuthComponentInput = AuthComponentSet | AuthComponentSuperset;
 export type AuthButtonComponentInput = Pick<AuthComponentSet, 'Button'> & Record<string, React.ComponentType<any>>;
+/** Overridable copy shared by `EmailCodeForm` and `TwoFactorForm`. */
+export interface EmailCodeFormCopy {
+  title?: React.ReactNode;
+  /** Defaults to "Enter the N-digit code sent to your email address." */
+  description?: React.ReactNode;
+  codeLabel?: React.ReactNode;
+  submitLabel?: React.ReactNode;
+  submittingLabel?: React.ReactNode;
+  resendLabel?: React.ReactNode;
+  resendingLabel?: React.ReactNode;
+  /** Shown after a resend when the server's response carries no `message`. */
+  resentMessage?: string;
+}
+/** What the `actions` render function receives, for app-specific actions below the form. */
+export interface EmailCodeFormActions {
+  /** Replace the status line shown below the actions. */
+  setMessage: (message: string) => void;
+  /** True while the code or a resend request is in flight. */
+  busy: boolean;
+}
+export interface EmailCodeFormProps extends EmailCodeFormCopy {
+  components: AuthComponentInput;
+  /** Where the code is sent. */
+  submitUrl: string;
+  /** Builds the request body from the trimmed code. Defaults to `{ code }`. */
+  buildSubmitBody?: (code: string) => Record<string, unknown>;
+  /** HTTP method for the code request. Defaults to `POST`. */
+  method?: AuthFormMethod;
+  /** Where "Send a new code" posts. The resend button is hidden when omitted. */
+  resendUrl?: string | null;
+  /** Builds the resend request body. Defaults to `{}`. */
+  buildResendBody?: () => Record<string, unknown>;
+  csrfToken?: string;
+  /** Number of digits in the code. Defaults to 6. */
+  codeLength?: number;
+  /** Prefix for element IDs; the code input is `${idPrefix}-code`. Defaults to `email-code`. */
+  idPrefix?: string;
+  /** Content above the title, such as a logo or an explanation of why the code is needed. */
+  header?: React.ReactNode;
+  /** Render only the form and actions, without the card, title and description. */
+  unwrapped?: boolean;
+  /** Hide the resend button even when `resendUrl` is set. */
+  hideResend?: boolean;
+  /** A hint shown below the actions, e.g. a fixed test code outside production. Nothing is shown when empty. */
+  testCodeHint?: string | null;
+  /** App-specific actions rendered after the resend button. */
+  actions?: React.ReactNode | ((actions: EmailCodeFormActions) => React.ReactNode);
+  /**
+   * Formats an HTTP 429 using the `Retry-After` seconds (or `null`). Defaults to a message naming the wait;
+   * `null` passes the server's own message through.
+   */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+  onSubmitStart?: () => void;
+  /** Called with the server's response. Without it, a safe `redirect` in the response is followed. */
+  onSuccess?: (result: AuthJsonResponse) => void;
+  onError?: (message: string) => void;
+  /** Called after a successful resend, e.g. to pick up a rotated token from the response. */
+  onResend?: (result: AuthJsonResponse) => void;
+}
+/**
+ * A form for a code sent by email: sign-in verification, step-up before a sensitive
+ * action, or re-verifying an address. The endpoint and request body are the caller's;
+ * this owns the input, the busy state and a synchronous guard so two fast clicks or
+ * Enter presses send one request.
+ */
+export declare function EmailCodeForm({ components, submitUrl, buildSubmitBody, method, resendUrl, buildResendBody, csrfToken, codeLength, idPrefix, header, unwrapped, hideResend, testCodeHint, actions, rateLimitMessage, onSubmitStart, onSuccess, onError, onResend, title, description, codeLabel, submitLabel, submittingLabel, resendLabel, resendingLabel, resentMessage }: EmailCodeFormProps): React.JSX.Element;
 interface AuthFormProps {
   endpoints?: AuthEndpointConfig;
   components: AuthComponentInput;
@@ -148,11 +216,21 @@ interface SignupFormProps extends Omit<AuthFormProps, 'onSuccess'> {
   submittingLabel?: React.ReactNode;
   onSuccess?: (result: AuthJsonResponse, values: AuthSignupValues) => void | Promise<void>;
 }
-export interface PasswordResetRequestFormProps extends AuthFormProps {
+interface PasswordFormBaseProps extends AuthFormProps {
   onSubmitStart?: () => void;
   submitClassName?: string;
 }
-export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
+export interface PasswordResetRequestFormProps extends PasswordFormBaseProps {
+  /**
+   * Called instead of navigating when the response carries a `redirect` URL, e.g. when
+   * recovery happens at an identity provider. Without it, the browser goes to that URL.
+   * Only http(s) URLs (or URLs relative to the page) are followed or passed here.
+   */
+  onRedirect?: (url: string, result: AuthJsonResponse) => void;
+  /** Formats an HTTP 429 using the `Retry-After` seconds (or `null`). `null` passes the server's own message through. */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+}
+export interface ResetPasswordFormProps extends PasswordFormBaseProps {
   token?: string;
   email?: string;
   /** Override field IDs when the embedding page already uses the default ID. */
@@ -163,17 +241,42 @@ export interface ResetPasswordFormProps extends PasswordResetRequestFormProps {
   passwordConfirmationLabel?: React.ReactNode;
   passwordHelpText?: React.ReactNode;
 }
-interface TwoFactorFormProps extends AuthFormProps {
+export interface TwoFactorFormProps extends AuthFormProps, EmailCodeFormCopy {
   attemptToken: string;
+  /**
+   * @deprecated Pass `testCodeHint` instead. When `testCodeHint` is undefined, any value other
+   * than `production` still shows the fixed test-code hint.
+   */
   appEnv?: string;
+  /** The hint shown below the actions, e.g. a fixed test code. `null` or `''` shows nothing and overrides `appEnv`. */
+  testCodeHint?: string | null;
+  /** Content above the title, such as a logo. */
+  header?: React.ReactNode;
+  /** Hide "Send a new code". */
+  hideResend?: boolean;
+  /** Hide "This was not me". */
+  hideReportSuspicious?: boolean;
+  reportSuspiciousLabel?: React.ReactNode;
+  /** Shown after a report when the server's response carries no `message`. */
+  reportedMessage?: string;
+  /**
+   * Formats an HTTP 429 using the `Retry-After` seconds (or `null`). By default the server's
+   * message is shown unchanged; pass a function (e.g. to match `EmailCodeForm`) to replace it.
+   */
+  rateLimitMessage?: ((retryAfterSeconds: number | null) => string) | null;
+  onSubmitStart?: () => void;
   onReportSuspicious?: (result: AuthJsonResponse) => void;
 }
 export declare function LoginForm({ endpoints, components, onSuccess, onError, initialEmail, onEmailChange, rememberMeCheckbox: RememberMeCheckbox, rememberMeLabel, rememberMeDataTest, onSubmitStart, onTwoFactorRequired, onPasskeySuccess, unwrapped, passkeySeparator, enablePasskeys, enablePasskeyAutofill }: LoginFormProps): React.JSX.Element;
 export declare function SignupForm({ endpoints, components, onSuccess, onError, fields, initialValues, errors, submitMode, title, description, submitLabel, submittingLabel }: SignupFormProps): React.JSX.Element;
-export declare function PasswordResetRequestForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName }: PasswordResetRequestFormProps): React.JSX.Element;
+export declare function PasswordResetRequestForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName, onRedirect, rateLimitMessage }: PasswordResetRequestFormProps): React.JSX.Element;
 export declare function ResetPasswordForm({ endpoints, components, onSuccess, onError, onSubmitStart, submitClassName, token: initialToken, email: initialEmail, idPrefix, minPasswordLength, validatePasswordConfirmation, passwordLabel, passwordConfirmationLabel, passwordHelpText }: ResetPasswordFormProps): React.JSX.Element;
-export declare function ChangePasswordForm({ endpoints, components, onSuccess, onError }: AuthFormProps): React.JSX.Element;
-export declare function TwoFactorForm({ endpoints, components, attemptToken, appEnv, onSuccess, onError, onReportSuspicious }: TwoFactorFormProps): React.JSX.Element;
+export interface ChangePasswordFormProps extends AuthFormProps {
+  /** HTTP method for the change request. Defaults to `POST`. */
+  method?: AuthFormMethod;
+}
+export declare function ChangePasswordForm({ endpoints, components, onSuccess, onError, method }: ChangePasswordFormProps): React.JSX.Element;
+export declare function TwoFactorForm({ endpoints, components, attemptToken, appEnv, testCodeHint, header, hideResend, hideReportSuspicious, reportSuspiciousLabel, reportedMessage, rateLimitMessage, onSubmitStart, onSuccess, onError, onReportSuspicious, title, ...copy }: TwoFactorFormProps): React.JSX.Element;
 interface PasskeyLoginButtonProps {
   endpoints?: AuthEndpointConfig;
   components: AuthButtonComponentInput;
@@ -429,4 +532,148 @@ export interface ApiCredentialsSectionProps {
 export declare function ApiCredentialsSection({ indexUrl, components, links, csrfToken, request, onSuccess, onError, layout }: ApiCredentialsSectionProps): React.JSX.Element;
 /** PT4H → "4 hours", P30D → "30 days", P1Y → "1 year". Unknown shapes are shown as given. */
 export declare function describeDuration(spec: string): string;
+/**
+ * Conditions that commonly break sign-in links and flows.
+ *
+ * - `automated`: an automated or headless browser, as used by email security scanners and
+ *   link previews that open a link before the person does.
+ * - `framed`: the page is inside a frame, e.g. an email client's preview pane.
+ * - `in-app-browser`: an embedded webview inside another app, which keeps its own cookies
+ *   and often cannot complete passkey or redirect-based sign-in.
+ * - `cookies-disabled`: cookies cannot be set or read, so no session can be kept.
+ * - `storage-unavailable`: site storage is blocked (a restricted or read-only context).
+ */
+export type AuthBrowserIssueKind = 'automated' | 'framed' | 'in-app-browser' | 'cookies-disabled' | 'storage-unavailable';
+export interface AuthBrowserIssue {
+  kind: AuthBrowserIssueKind;
+  /** For `in-app-browser`: the host app, when recognised from the user agent. */
+  app?: string;
+}
+/** What detection reads. Every field is optional; a missing one is treated as "no problem". */
+export interface AuthBrowserEnvironment {
+  userAgent?: string;
+  /** `navigator.webdriver`. */
+  webdriver?: boolean;
+  /** The page is not the top-level browsing context. */
+  framed?: boolean;
+  /** `navigator.cookieEnabled`. */
+  cookieEnabled?: boolean;
+  /** A short-lived test cookie could be written and read back. */
+  cookiesWritable?: boolean;
+  /** `localStorage` could be written. */
+  storageAvailable?: boolean;
+  /** Running as an installed home-screen web app, whose iOS user agent also lacks a "Safari/" token. */
+  standalone?: boolean;
+}
+/** Read the current browser's environment. Returns `{}` during server rendering. */
+export declare function readAuthBrowserEnvironment(): AuthBrowserEnvironment;
+/** Name the conditions in `environment` that are likely to break sign-in, most fundamental first. */
+export declare function detectAuthBrowserIssues(environment?: AuthBrowserEnvironment): AuthBrowserIssue[];
+export interface AuthBrowserHelpCopy {
+  title?: React.ReactNode;
+  body?: React.ReactNode;
+}
+/** Only `Button` is required; an `Alert` is used when given, otherwise a `<div role="status">`. */
+export type AuthBrowserHelpComponents = Pick<AuthComponentSet, 'Button'> & Partial<Pick<AuthComponentSet, 'Alert'>>;
+export interface AuthBrowserHelpProps {
+  components: AuthBrowserHelpComponents;
+  /** Show these instead of detecting, e.g. from a server-side user-agent check. */
+  issues?: AuthBrowserIssue[];
+  /** Detect from this environment instead of the live browser. */
+  environment?: AuthBrowserEnvironment;
+  /** Kinds never to show. */
+  ignore?: AuthBrowserIssueKind[];
+  /** Replace the title and/or body for a kind. */
+  messages?: Partial<Record<AuthBrowserIssueKind, AuthBrowserHelpCopy>>;
+  /** The address offered by "Copy link" and "Open in a new tab". Defaults to the current page. */
+  url?: string;
+  className?: string;
+  /** Called once detection has run (also with an empty list), e.g. to hold back an auto-submit. */
+  onDetect?: (issues: AuthBrowserIssue[]) => void;
+}
+/**
+ * Guidance for browsers and contexts that commonly break sign-in links and flows.
+ *
+ * Detection runs after mount, so server rendering and the first client render show
+ * nothing and hydrate identically. Nothing renders when no issue applies.
+ */
+export declare function AuthBrowserHelp({ components, issues: givenIssues, environment, ignore, messages, url, className, onDetect }: AuthBrowserHelpProps): React.JSX.Element | null;
+/** Events auth-laravel's audit logger records (`BWH\Auth\Models\AuthAuditLog::EVENT_*`). */
+export type AuthAuditEvent = 'login_succeeded' | 'login_failed' | 'login_blocked' | 'logged_out' | 'two_factor_challenge_created' | 'two_factor_succeeded' | 'two_factor_failed' | 'two_factor_reported_suspicious' | 'passkey_registered' | 'passkey_deleted' | 'passkey_login_succeeded' | 'passkey_login_failed' | 'password_reset_requested' | 'password_reset_completed' | 'password_changed';
+/** One row of `GET /api/auth/audit-log`: an `auth_audit_log` record as the server serialises it. */
+export interface AuthAuditLogEntry {
+  id: number;
+  user_id: number | null;
+  acting_user_id: number | null;
+  email: string | null;
+  /** A known `AuthAuditEvent`, or an event an application records itself. */
+  event: AuthAuditEvent | (string & {});
+  /** `password`, `passkey`, `two_factor`, another method an application records, or `null`. */
+  auth_method: string | null;
+  succeeded: boolean;
+  reason: string | null;
+  /** Text form (IPv4 or IPv6); the server stores it as binary and converts it back. */
+  ip_address: string | null;
+  user_agent: string | null;
+  session_id: string | null;
+  is_suspicious: boolean;
+  metadata: Record<string, unknown> | null;
+  /** ISO-8601 timestamps. */
+  created_at: string | null;
+  updated_at: string | null;
+  /** Not sent by auth-laravel; shown when an application adds a location to each row. */
+  location?: string | null;
+}
+/** The Laravel length-aware paginator body the endpoint returns. */
+export interface AuthAuditLogPage {
+  current_page: number;
+  data: AuthAuditLogEntry[];
+  last_page: number;
+  per_page: number;
+  total: number;
+  from: number | null;
+  to: number | null;
+  next_page_url: string | null;
+  prev_page_url: string | null;
+}
+/** The events `SignInHistory` shows by default: sign-in attempts and their second factor. */
+export declare const SIGN_IN_AUDIT_EVENTS: readonly AuthAuditEvent[];
+/**
+ * Validate an audit-log response into a page that is safe to render, or `null` if it is not one.
+ * Malformed rows are dropped rather than failing the whole page.
+ */
+export declare function parseAuthAuditLogPage(payload: unknown): AuthAuditLogPage | null;
+/**
+ * Performs one GET in place of the built-in `fetch`, e.g. through the app's own HTTP client.
+ * Resolve with the parsed paginator body as `payload`, or with `{ ok: false, status, message }`.
+ */
+export type SignInHistoryRequest = (url: string) => Promise<ApiCredentialRequestResult>;
+/** Only `Button` is required. `Alert` (errors) and `Badge` (result and flag labels) fall back to native elements. */
+export type SignInHistoryComponents = Pick<AuthComponentSet, 'Button'> & Partial<Pick<AuthComponentSet, 'Alert' | 'Badge'>>;
+export interface SignInHistoryProps {
+  components: SignInHistoryComponents;
+  /** The audit-log endpoint. Defaults to auth-laravel's `/api/auth/audit-log`. */
+  url?: string;
+  /** Rows per request, 1 to 100 (the server's limit). Defaults to 20. */
+  perPage?: number;
+  /** Events to show. Defaults to `SIGN_IN_AUDIT_EVENTS`; `'all'` shows every recorded event. */
+  events?: readonly string[] | 'all';
+  /** Replaces the built-in `fetch`. */
+  request?: SignInHistoryRequest;
+  /** Formats `created_at`. Defaults to the browser's locale date and time. */
+  formatTime?: (iso: string) => string;
+  eventLabels?: Partial<Record<string, React.ReactNode>>;
+  methodLabels?: Partial<Record<string, React.ReactNode>>;
+  emptyMessage?: React.ReactNode;
+  /** Accessible name for the table. */
+  label?: string;
+  className?: string;
+  onError?: (message: string) => void;
+}
+/**
+ * The signed-in person's recent sign-in activity, read from auth-laravel's audit-log
+ * endpoint (`GET /api/auth/audit-log`, enabled by `bherila-auth.audit.routes_enabled`,
+ * session-authenticated). Newest first, with "Load more" for older pages.
+ */
+export declare function SignInHistory({ components, url, perPage, events, request, formatTime, eventLabels, methodLabels, emptyMessage, label, className, onError }: SignInHistoryProps): React.JSX.Element;
 export {};
