@@ -676,4 +676,68 @@ export interface SignInHistoryProps {
  * session-authenticated). Newest first, with "Load more" for older pages.
  */
 export declare function SignInHistory({ components, url, perPage, events, request, formatTime, eventLabels, methodLabels, emptyMessage, label, className, onError }: SignInHistoryProps): React.JSX.Element;
+/**
+ * A provider-issued "view as" the page runs under: what auth-laravel's
+ * `ImpersonationContext::banner($request)` returns, shared with the page by the application.
+ */
+export interface ViewAsContext {
+  /** Who is really viewing: the provider administrator. */
+  actor_name: string;
+  /** Why, as the administrator gave it to the provider. May be empty. */
+  reason: string;
+  /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
+  expires_at: string;
+  /** Where "Stop viewing as" submits: the application's sign-out route. */
+  sign_out_url: string;
+  /** `POST` unless the server says otherwise; anything else is sent as Laravel's `_method`. */
+  sign_out_method?: string;
+}
+/**
+ * Validate a server-sent view-as payload, or `null` when it is absent or not one. Use it on the
+ * value the application shares with the page (Inertia props, a JSON script tag) before rendering.
+ */
+export declare function viewAsContextFrom(value: unknown): ViewAsContext | null;
+export interface ViewAsBannerCopy {
+  /** The banner's accessible name. */
+  label: string;
+  /** The heading, given the person viewed as when `personName` is set. */
+  title: (personName: string | undefined) => string;
+  /** Who is viewing. */
+  viewedBy: (actorName: string) => string;
+  /** The reason line; not shown for an empty reason. */
+  reason: (reason: string) => string;
+  /** The countdown, e.g. "Ends in 4:59". */
+  endsIn: (remaining: string) => string;
+  /** Shown, and announced once, when the deadline has passed. */
+  ended: string;
+  stopLabel: string;
+  stoppingLabel: string;
+}
+export type ViewAsBannerComponents = Pick<AuthComponentSet, 'Button'>;
+export interface ViewAsBannerProps {
+  components: ViewAsBannerComponents;
+  /** The view-as payload; nothing renders when it is `null` or `undefined`. */
+  viewAs: ViewAsContext | null | undefined;
+  /** The person viewed as (the signed-in account), for the heading. */
+  personName?: string;
+  /** The CSRF token; read from `<meta name="csrf-token">` after mount when omitted. */
+  csrfToken?: string;
+  copy?: Partial<ViewAsBannerCopy>;
+  className?: string;
+  /** Called once when the deadline passes while the page is open. */
+  onExpire?: () => void;
+  /** The clock, in milliseconds since the epoch. Defaults to `Date.now`. */
+  now?: () => number;
+}
+/** `m:ss`, or `h:mm:ss` from an hour up. */
+export declare function formatViewAsRemaining(milliseconds: number): string;
+/**
+ * The banner a page shows while a provider administrator views it as someone else: who is
+ * viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+ *
+ * "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
+ * because the sign-out answers with a redirect to the identity provider that the browser must
+ * follow. The countdown starts after mount, so server rendering and the first client render match.
+ */
+export declare function ViewAsBanner({ components, viewAs, personName, csrfToken, copy, className, onExpire, now }: ViewAsBannerProps): React.JSX.Element | null;
 export {};

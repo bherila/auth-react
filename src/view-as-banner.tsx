@@ -1,0 +1,209 @@
+import * as React from 'react';
+
+import type { AuthComponentSet } from './types';
+import { getCsrfToken } from './webauthn-utils';
+
+/**
+ * A provider-issued "view as" the page runs under: what auth-laravel's
+ * `ImpersonationContext::banner($request)` returns, shared with the page by the application.
+ */
+export interface ViewAsContext {
+  /** Who is really viewing: the provider administrator. */
+  actor_name: string;
+  /** Why, as the administrator gave it to the provider. May be empty. */
+  reason: string;
+  /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
+  expires_at: string;
+  /** Where "Stop viewing as" submits: the application's sign-out route. */
+  sign_out_url: string;
+  /** `POST` unless the server says otherwise; anything else is sent as Laravel's `_method`. */
+  sign_out_method?: string;
+}
+
+/**
+ * Validate a server-sent view-as payload, or `null` when it is absent or not one. Use it on the
+ * value the application shares with the page (Inertia props, a JSON script tag) before rendering.
+ */
+export function viewAsContextFrom(value: unknown): ViewAsContext | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const candidate = value as Record<string, unknown>;
+  const { actor_name, reason, expires_at, sign_out_url, sign_out_method } = candidate;
+  if (typeof actor_name !== 'string' || actor_name.trim() === '' || typeof reason !== 'string'
+    || typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))
+    || typeof sign_out_url !== 'string' || safeFormAction(sign_out_url) === null
+    || (sign_out_method !== undefined && typeof sign_out_method !== 'string')) {
+    return null;
+  }
+
+  return { actor_name, reason, expires_at, sign_out_url, ...(sign_out_method === undefined ? {} : { sign_out_method }) };
+}
+
+export interface ViewAsBannerCopy {
+  /** The banner's accessible name. */
+  label: string;
+  /** The heading, given the person viewed as when `personName` is set. */
+  title: (personName: string | undefined) => string;
+  /** Who is viewing. */
+  viewedBy: (actorName: string) => string;
+  /** The reason line; not shown for an empty reason. */
+  reason: (reason: string) => string;
+  /** The countdown, e.g. "Ends in 4:59". */
+  endsIn: (remaining: string) => string;
+  /** Shown, and announced once, when the deadline has passed. */
+  ended: string;
+  stopLabel: string;
+  stoppingLabel: string;
+}
+
+const DEFAULT_COPY: ViewAsBannerCopy = {
+  label: 'Viewing as another person',
+  title: (personName) => (personName ? `Viewing as ${personName}` : 'Viewing as another person'),
+  viewedBy: (actorName) => `Opened by ${actorName}`,
+  reason: (reason) => `Reason: ${reason}`,
+  endsIn: (remaining) => `Ends in ${remaining}`,
+  ended: 'This view has ended. Your next page load returns you to the identity provider.',
+  stopLabel: 'Stop viewing as',
+  stoppingLabel: 'Stopping…',
+};
+
+export type ViewAsBannerComponents = Pick<AuthComponentSet, 'Button'>;
+
+export interface ViewAsBannerProps {
+  components: ViewAsBannerComponents;
+  /** The view-as payload; nothing renders when it is `null` or `undefined`. */
+  viewAs: ViewAsContext | null | undefined;
+  /** The person viewed as (the signed-in account), for the heading. */
+  personName?: string;
+  /** The CSRF token; read from `<meta name="csrf-token">` after mount when omitted. */
+  csrfToken?: string;
+  copy?: Partial<ViewAsBannerCopy>;
+  className?: string;
+  /** Called once when the deadline passes while the page is open. */
+  onExpire?: () => void;
+  /** The clock, in milliseconds since the epoch. Defaults to `Date.now`. */
+  now?: () => number;
+}
+
+/**
+ * A form action that cannot execute script: a same-origin path, or an http(s) URL. A path that a
+ * browser would read as protocol-relative (`//host`, `/\host`) is refused.
+ */
+function safeFormAction(url: string): string | null {
+  if (/^\/(?![/\\])/.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `m:ss`, or `h:mm:ss` from an hour up. */
+export function formatViewAsRemaining(milliseconds: number): string {
+  const total = Math.max(0, Math.ceil(milliseconds / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+}
+
+/**
+ * The banner a page shows while a provider administrator views it as someone else: who is
+ * viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+ *
+ * "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
+ * because the sign-out answers with a redirect to the identity provider that the browser must
+ * follow. The countdown starts after mount, so server rendering and the first client render match.
+ */
+export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now }: ViewAsBannerProps) {
+  if (!components?.Button) throw new Error('bwh-auth requires an injected Button component');
+  const { Button } = components;
+  const text: ViewAsBannerCopy = { ...DEFAULT_COPY, ...copy };
+  const [clock, setClock] = React.useState<number | null>(null);
+  const [token, setToken] = React.useState(csrfToken ?? '');
+  const [stopping, setStopping] = React.useState(false);
+  const submitted = React.useRef(false);
+  const expiredNotified = React.useRef(false);
+  const onExpireRef = React.useRef(onExpire);
+  onExpireRef.current = onExpire;
+  const nowRef = React.useRef(now);
+  nowRef.current = now;
+
+  const deadline = viewAs ? Date.parse(viewAs.expires_at) : Number.NaN;
+  const active = viewAs !== null && viewAs !== undefined;
+
+  React.useEffect(() => {
+    if (!active) return;
+    setToken(getCsrfToken(csrfToken));
+  }, [active, csrfToken]);
+
+  React.useEffect(() => {
+    if (!active || Number.isNaN(deadline)) return;
+    expiredNotified.current = false;
+    const tick = () => setClock(nowRef.current());
+    tick();
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [active, deadline]);
+
+  const expired = clock !== null && !Number.isNaN(deadline) && clock >= deadline;
+
+  React.useEffect(() => {
+    if (!expired || expiredNotified.current) return;
+    expiredNotified.current = true;
+    onExpireRef.current?.();
+  }, [expired]);
+
+  // A page restored from the back/forward cache after "Stop viewing as" can be used again.
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      submitted.current = false;
+      setStopping(false);
+    };
+    window.addEventListener('pageshow', restored);
+    return () => window.removeEventListener('pageshow', restored);
+  }, []);
+
+  if (!active) return null;
+
+  const action = safeFormAction(viewAs.sign_out_url);
+  const method = (viewAs.sign_out_method ?? 'POST').toUpperCase();
+
+  function stop(event: React.FormEvent<HTMLFormElement>) {
+    if (submitted.current) {
+      event.preventDefault();
+      return;
+    }
+    submitted.current = true;
+    setStopping(true);
+  }
+
+  return (
+    <section aria-label={text.label} className={className ?? 'flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm'} data-view-as-banner="">
+      <div className="space-y-1">
+        <p className="font-medium">{text.title(personName)}</p>
+        <p>{text.viewedBy(viewAs.actor_name)}</p>
+        {viewAs.reason.trim() !== '' ? <p>{text.reason(viewAs.reason)}</p> : null}
+        {expired ? (
+          <p role="status">{text.ended}</p>
+        ) : clock !== null ? (
+          <p role="timer">
+            <time dateTime={viewAs.expires_at}>{text.endsIn(formatViewAsRemaining(deadline - clock))}</time>
+          </p>
+        ) : null}
+      </div>
+      {action !== null ? (
+        <form method="post" action={action} onSubmit={stop}>
+          <input type="hidden" name="_token" value={token} />
+          {method !== 'POST' ? <input type="hidden" name="_method" value={method} /> : null}
+          <Button type="submit" variant="outline" size="sm" aria-disabled={stopping || undefined}>
+            {stopping ? text.stoppingLabel : text.stopLabel}
+          </Button>
+        </form>
+      ) : null}
+    </section>
+  );
+}

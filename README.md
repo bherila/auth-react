@@ -26,6 +26,7 @@ The companion Laravel API package is
 - `ApiCredentialsSection`
 - `AuthBrowserHelp`
 - `SignInHistory`
+- `ViewAsBanner`
 
 Applications that sign people in through the identity provider
 ([Auth Manager](https://github.com/bherila/auth-manager), with auth-laravel's relying-party
@@ -387,6 +388,44 @@ available.", and **Try again** retries. **Load more** fetches older pages. Other
 `className`, `onError` and `request(url)` to send the GET through your own HTTP client (resolve
 `{ ok: true, status, payload }` with the paginator body, or `{ ok: false, status, message }`).
 `parseAuthAuditLogPage(payload)` validates a response for apps that render their own view.
+
+## Viewing as: `ViewAsBanner`
+
+When an identity-provider administrator opens the application signed in as someone else (auth-laravel's
+provider-issued "view as"), every page should say so. auth-laravel's
+`ImpersonationContext::banner($request)` returns the payload, or `null` for an ordinary session; share it
+with the page (Inertia props, a JSON script tag) and validate it with `viewAsContextFrom(value)`:
+
+```json
+{
+  "actor_name": "Synthetic Support",
+  "reason": "Reproducing a reported display problem",
+  "expires_at": "2026-12-05T12:15:00Z",
+  "sign_out_url": "/logout",
+  "sign_out_method": "POST"
+}
+```
+
+```tsx
+import { ViewAsBanner, viewAsContextFrom } from 'bwh-auth';
+
+<ViewAsBanner components={{ Button }} viewAs={viewAsContextFrom(props.viewAs)} personName={props.user.name} />
+```
+
+It renders nothing for `null`. Otherwise a region labelled "Viewing as another person" shows the person
+viewed as (`personName`, optional), who opened the view, the reason (omitted when empty), and a
+`role="timer"` countdown to `expires_at` that starts after mount, so server rendering and hydration
+match. Once the deadline passes it says so once (`role="status"`) and calls `onExpire()`; the server
+ends the session on the next request.
+
+**Stop viewing as** is a native `<form method="post">` to `sign_out_url`, not a `fetch`: the sign-out
+answers with a redirect to the identity provider that the browser must follow. It carries `_token`
+(`csrfToken`, or `<meta name="csrf-token">` read after mount, as the other forms do) and, for a
+`sign_out_method` other than `POST`, Laravel's `_method`. A second submit is ignored. A `sign_out_url`
+that is not a same-origin path or an http(s) URL renders no action (and `viewAsContextFrom` rejects it).
+Other props: `copy` (`label`, `title(personName)`, `viewedBy(actorName)`, `reason(reason)`,
+`endsIn(remaining)`, `ended`, `stopLabel`, `stoppingLabel`), `className` and `now()` (the clock).
+`formatViewAsRemaining(ms)` is the countdown's `m:ss` / `h:mm:ss` formatter.
 
 ## API credentials
 

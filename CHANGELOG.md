@@ -31,6 +31,10 @@ behaviour, apart from the fixes listed under "Changed".
 - `SignInHistory`, `parseAuthAuditLogPage` and `SIGN_IN_AUDIT_EVENTS` for auth-laravel's
   `GET /api/auth/audit-log`. Types `AuthAuditEvent`, `AuthAuditLogEntry`, `AuthAuditLogPage`,
   `SignInHistoryProps`, `SignInHistoryComponents` and `SignInHistoryRequest`.
+- `ViewAsBanner`, `viewAsContextFrom` and `formatViewAsRemaining` for auth-laravel's provider-issued
+  "view as" (bherila/auth-laravel#173): who is viewing, why, a live countdown to the deadline, and a
+  **Stop viewing as** form that posts to the sign-out URL with the CSRF token. Types `ViewAsContext`,
+  `ViewAsBannerProps`, `ViewAsBannerCopy` and `ViewAsBannerComponents`.
 
 ### Changed
 

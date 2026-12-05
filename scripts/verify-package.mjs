@@ -39,11 +39,13 @@ for (const peer of peers) {
     const baselineExports = readExports(baseline, 'dist/index.d.ts');
     // Runtime values added since the baseline, then type-only exports added since it.
     const additions = ['AuthBrowserHelp', 'EmailCodeForm', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
-      'confirmPasskey', 'confirmPasswordForPasskey', 'detectAuthBrowserIssues', 'parseAuthAuditLogPage', 'readAuthBrowserEnvironment'];
+      'ViewAsBanner', 'confirmPasskey', 'confirmPasswordForPasskey', 'detectAuthBrowserIssues', 'formatViewAsRemaining',
+      'parseAuthAuditLogPage', 'readAuthBrowserEnvironment', 'viewAsContextFrom'];
     const typeAdditions = ['type AuthAuditEvent', 'type AuthAuditLogEntry', 'type AuthAuditLogPage', 'type AuthBrowserEnvironment',
       'type AuthBrowserHelpComponents', 'type AuthBrowserHelpCopy', 'type AuthBrowserHelpProps', 'type AuthBrowserIssue',
       'type AuthBrowserIssueKind', 'type AuthFormMethod', 'type ChangePasswordFormProps', 'type EmailCodeFormActions', 'type EmailCodeFormCopy',
-      'type EmailCodeFormProps', 'type SignInHistoryComponents', 'type SignInHistoryProps', 'type SignInHistoryRequest', 'type TwoFactorFormProps'];
+      'type EmailCodeFormProps', 'type SignInHistoryComponents', 'type SignInHistoryProps', 'type SignInHistoryRequest', 'type TwoFactorFormProps',
+      'type ViewAsBannerComponents', 'type ViewAsBannerCopy', 'type ViewAsBannerProps', 'type ViewAsContext'];
     const expectedExports = [...baselineExports, ...additions, ...typeAdditions].sort();
     assert.deepEqual(readExports(installed, 'dist/index.d.ts'), expectedExports);
     assert.deepEqual(readExports(installed, 'dist/index.d.cts'), expectedExports);
@@ -81,6 +83,10 @@ for (const bundle of [esm, cjs]) {
   assert.deepEqual(bundle.detectAuthBrowserIssues({ webdriver: true }), [{ kind: 'automated' }]);
   assert.match(renderToStaticMarkup(createElement(bundle.SignInHistory, { components })), /Loading sign-in history/);
   assert.equal(bundle.parseAuthAuditLogPage({ data: [] })?.data.length, 0);
+  // The countdown starts after mount; the server renders who is viewing and the stop form.
+  const viewAs = bundle.viewAsContextFrom({ actor_name: 'Synthetic Support', reason: 'Packed check', expires_at: '2026-12-05T12:15:00Z', sign_out_url: '/logout' });
+  assert.match(renderToStaticMarkup(createElement(bundle.ViewAsBanner, { components, viewAs, csrfToken: 'packed' })), /Opened by Synthetic Support.*action="[^"]*logout"/);
+  assert.equal(bundle.viewAsContextFrom({ ...viewAs, sign_out_url: 'javascript:alert(1)' }), null);
   assert.ok(new bundle.PasswordConfirmationRequiredError() instanceof Error);
   await assert.rejects(bundle.confirmPasswordForPasskey({ password: 'synthetic', signal: AbortSignal.abort() }), { name: 'AbortError' });
   await assert.rejects(bundle.confirmPasskey({ signal: AbortSignal.abort() }), { name: 'AbortError' });
