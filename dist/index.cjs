@@ -3174,6 +3174,169 @@ function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, 
 		]
 	});
 }
+// src/view-as-banner.tsx
+/**
+* Validate a server-sent view-as payload, or `null` when it is absent or not one. Use it on the
+* value the application shares with the page (Inertia props, a JSON script tag) before rendering.
+*/
+function viewAsContextFrom(value) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const { actor_name, reason, expires_at, sign_out_url, sign_out_method } = value;
+	if (typeof actor_name !== "string" || actor_name.trim() === "" || typeof reason !== "string" || typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)) || typeof sign_out_url !== "string" || safeFormAction(sign_out_url) === null || sign_out_method !== void 0 && typeof sign_out_method !== "string") return null;
+	return {
+		actor_name,
+		reason,
+		expires_at,
+		sign_out_url,
+		...sign_out_method === void 0 ? {} : { sign_out_method }
+	};
+}
+const DEFAULT_COPY = {
+	label: "Viewing as another person",
+	title: (personName) => personName ? `Viewing as ${personName}` : "Viewing as another person",
+	viewedBy: (actorName) => `Opened by ${actorName}`,
+	reason: (reason) => `Reason: ${reason}`,
+	endsIn: (remaining) => `Ends in ${remaining}`,
+	ended: "This view has ended. Your next page load returns you to the identity provider.",
+	stopLabel: "Stop viewing as",
+	stoppingLabel: "Stopping…"
+};
+/**
+* A form action that cannot execute script: a same-origin path, or an http(s) URL. A path that a
+* browser would read as protocol-relative (`//host`, `/\host`) is refused.
+*/
+function safeFormAction(url) {
+	if (/^\/(?![/\\])/.test(url)) return url;
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === "https:" || parsed.protocol === "http:" ? url : null;
+	} catch {
+		return null;
+	}
+}
+/** `m:ss`, or `h:mm:ss` from an hour up. */
+function formatViewAsRemaining(milliseconds) {
+	const total = Math.max(0, Math.ceil(milliseconds / 1e3));
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor(total % 3600 / 60);
+	const seconds = String(total % 60).padStart(2, "0");
+	return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
+}
+/**
+* The banner a page shows while a provider administrator views it as someone else: who is
+* viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+*
+* "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
+* because the sign-out answers with a redirect to the identity provider that the browser must
+* follow. The countdown starts after mount, so server rendering and the first client render match.
+*/
+function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now }) {
+	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
+	const { Button } = components;
+	const text = {
+		...DEFAULT_COPY,
+		...copy
+	};
+	const [clock, setClock] = react.useState(null);
+	const [token, setToken] = react.useState(csrfToken ?? "");
+	const [stopping, setStopping] = react.useState(false);
+	const submitted = react.useRef(false);
+	const expiredNotified = react.useRef(false);
+	const onExpireRef = react.useRef(onExpire);
+	onExpireRef.current = onExpire;
+	const nowRef = react.useRef(now);
+	nowRef.current = now;
+	const deadline = viewAs ? Date.parse(viewAs.expires_at) : NaN;
+	const active = viewAs !== null && viewAs !== void 0;
+	react.useEffect(() => {
+		if (!active) return;
+		setToken(getCsrfToken(csrfToken));
+	}, [active, csrfToken]);
+	react.useEffect(() => {
+		if (!active || Number.isNaN(deadline)) return;
+		expiredNotified.current = false;
+		const tick = () => setClock(nowRef.current());
+		tick();
+		const interval = window.setInterval(tick, 1e3);
+		return () => window.clearInterval(interval);
+	}, [active, deadline]);
+	const expired = clock !== null && !Number.isNaN(deadline) && clock >= deadline;
+	react.useEffect(() => {
+		if (!expired || expiredNotified.current) return;
+		expiredNotified.current = true;
+		onExpireRef.current?.();
+	}, [expired]);
+	react.useEffect(() => {
+		if (typeof window === "undefined") return;
+		const restored = (event) => {
+			if (!event.persisted) return;
+			submitted.current = false;
+			setStopping(false);
+		};
+		window.addEventListener("pageshow", restored);
+		return () => window.removeEventListener("pageshow", restored);
+	}, []);
+	if (!active) return null;
+	const action = safeFormAction(viewAs.sign_out_url);
+	const method = (viewAs.sign_out_method ?? "POST").toUpperCase();
+	function stop(event) {
+		if (submitted.current) {
+			event.preventDefault();
+			return;
+		}
+		submitted.current = true;
+		setStopping(true);
+	}
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		"aria-label": text.label,
+		className: className ?? "flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm",
+		"data-view-as-banner": "",
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			className: "space-y-1",
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "font-medium",
+					children: text.title(personName)
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: text.viewedBy(viewAs.actor_name) }),
+				viewAs.reason.trim() !== "" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: text.reason(viewAs.reason) }) : null,
+				expired ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "status",
+					children: text.ended
+				}) : clock !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					role: "timer",
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+						dateTime: viewAs.expires_at,
+						children: text.endsIn(formatViewAsRemaining(deadline - clock))
+					})
+				}) : null
+			]
+		}), action !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+			method: "post",
+			action,
+			onSubmit: stop,
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "hidden",
+					name: "_token",
+					value: token
+				}),
+				method !== "POST" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+					type: "hidden",
+					name: "_method",
+					value: method
+				}) : null,
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+					type: "submit",
+					variant: "outline",
+					size: "sm",
+					"aria-disabled": stopping || void 0,
+					children: stopping ? text.stoppingLabel : text.stopLabel
+				})
+			]
+		}) : null]
+	});
+}
 exports.ApiCredentialsSection = ApiCredentialsSection;
 exports.AuthBrowserHelp = AuthBrowserHelp;
 exports.ChangePasswordForm = ChangePasswordForm;
@@ -3189,6 +3352,7 @@ exports.ScopePicker = ScopePicker;
 exports.SignInHistory = SignInHistory;
 exports.SignupForm = SignupForm;
 exports.TwoFactorForm = TwoFactorForm;
+exports.ViewAsBanner = ViewAsBanner;
 exports.arrayBufferToBase64url = arrayBufferToBase64url;
 exports.authenticateWithPasskey = authenticateWithPasskey;
 exports.base64urlToArrayBuffer = base64urlToArrayBuffer;
@@ -3197,6 +3361,7 @@ exports.confirmPasskey = confirmPasskey;
 exports.confirmPasswordForPasskey = confirmPasswordForPasskey;
 exports.describeDuration = describeDuration;
 exports.detectAuthBrowserIssues = detectAuthBrowserIssues;
+exports.formatViewAsRemaining = formatViewAsRemaining;
 exports.getCsrfToken = getCsrfToken;
 exports.getDefaultPasskeyName = getDefaultPasskeyName;
 exports.inCatalogOrder = inCatalogOrder;
@@ -3210,5 +3375,6 @@ exports.relyingApplicationsFrom = relyingApplicationsFrom;
 exports.restrictImplications = restrictImplications;
 exports.safeApplicationHref = safeApplicationHref;
 exports.sameSelection = sameSelection;
+exports.viewAsContextFrom = viewAsContextFrom;
 exports.withScopes = withScopes;
 exports.withoutScopes = withoutScopes;
