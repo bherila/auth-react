@@ -683,6 +683,11 @@ export declare function SignInHistory({ components, url, perPage, events, reques
 export interface ViewAsContext {
   /** Who is really viewing: the provider administrator. */
   actor_name: string;
+  /**
+   * The person viewed as (the signed-in account's name), or `null` when it has none. Sent by
+   * auth-laravel since its `user_name` addition; absent from older payloads.
+   */
+  user_name?: string | null;
   /** Why, as the administrator gave it to the provider. May be empty. */
   reason: string;
   /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
@@ -718,7 +723,10 @@ export interface ViewAsBannerProps {
   components: ViewAsBannerComponents;
   /** The view-as payload; nothing renders when it is `null` or `undefined`. */
   viewAs: ViewAsContext | null | undefined;
-  /** The person viewed as (the signed-in account), for the heading. */
+  /**
+   * The person viewed as (the signed-in account), for the heading. Defaults to the payload's
+   * `user_name`; pass it to override.
+   */
   personName?: string;
   /** The CSRF token; read from `<meta name="csrf-token">` after mount when omitted. */
   csrfToken?: string;

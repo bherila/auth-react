@@ -34,7 +34,10 @@ behaviour, apart from the fixes listed under "Changed".
 - `ViewAsBanner`, `viewAsContextFrom` and `formatViewAsRemaining` for auth-laravel's provider-issued
   "view as" (bherila/auth-laravel#173): who is viewing, why, a live countdown to the deadline, and a
   **Stop viewing as** form that posts to the sign-out URL with the CSRF token. Types `ViewAsContext`,
-  `ViewAsBannerProps`, `ViewAsBannerCopy` and `ViewAsBannerComponents`.
+  `ViewAsBannerProps`, `ViewAsBannerCopy` and `ViewAsBannerComponents`. The heading names the person
+  viewed as from the payload's optional `user_name` (auth-laravel sends it, or `null`), unless a
+  `personName` prop overrides it; `viewAsContextFrom` keeps `user_name`, turns a blank one into `null`
+  and rejects a non-string.
 
 ### Changed
 

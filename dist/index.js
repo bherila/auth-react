@@ -3158,10 +3158,11 @@ function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, 
 */
 function viewAsContextFrom(value) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const { actor_name, reason, expires_at, sign_out_url, sign_out_method } = value;
-	if (typeof actor_name !== "string" || actor_name.trim() === "" || typeof reason !== "string" || typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)) || typeof sign_out_url !== "string" || safeFormAction(sign_out_url) === null || sign_out_method !== void 0 && typeof sign_out_method !== "string") return null;
+	const { actor_name, user_name, reason, expires_at, sign_out_url, sign_out_method } = value;
+	if (typeof actor_name !== "string" || actor_name.trim() === "" || typeof reason !== "string" || typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)) || typeof sign_out_url !== "string" || safeFormAction(sign_out_url) === null || sign_out_method !== void 0 && typeof sign_out_method !== "string" || user_name !== void 0 && user_name !== null && typeof user_name !== "string") return null;
 	return {
 		actor_name,
+		...user_name === void 0 ? {} : { user_name: typeof user_name === "string" && user_name.trim() !== "" ? user_name : null },
 		reason,
 		expires_at,
 		sign_out_url,
@@ -3273,7 +3274,7 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 			children: [
 				/* @__PURE__ */ jsx("p", {
 					className: "font-medium",
-					children: text.title(personName)
+					children: text.title(personName ?? viewAs.user_name ?? void 0)
 				}),
 				/* @__PURE__ */ jsx("p", { children: text.viewedBy(viewAs.actor_name) }),
 				viewAs.reason.trim() !== "" ? /* @__PURE__ */ jsx("p", { children: text.reason(viewAs.reason) }) : null,

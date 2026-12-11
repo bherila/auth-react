@@ -10,6 +10,11 @@ import { getCsrfToken } from './webauthn-utils';
 export interface ViewAsContext {
   /** Who is really viewing: the provider administrator. */
   actor_name: string;
+  /**
+   * The person viewed as (the signed-in account's name), or `null` when it has none. Sent by
+   * auth-laravel since its `user_name` addition; absent from older payloads.
+   */
+  user_name?: string | null;
   /** Why, as the administrator gave it to the provider. May be empty. */
   reason: string;
   /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
@@ -27,15 +32,23 @@ export interface ViewAsContext {
 export function viewAsContextFrom(value: unknown): ViewAsContext | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
-  const { actor_name, reason, expires_at, sign_out_url, sign_out_method } = candidate;
+  const { actor_name, user_name, reason, expires_at, sign_out_url, sign_out_method } = candidate;
   if (typeof actor_name !== 'string' || actor_name.trim() === '' || typeof reason !== 'string'
     || typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))
     || typeof sign_out_url !== 'string' || safeFormAction(sign_out_url) === null
-    || (sign_out_method !== undefined && typeof sign_out_method !== 'string')) {
+    || (sign_out_method !== undefined && typeof sign_out_method !== 'string')
+    || (user_name !== undefined && user_name !== null && typeof user_name !== 'string')) {
     return null;
   }
 
-  return { actor_name, reason, expires_at, sign_out_url, ...(sign_out_method === undefined ? {} : { sign_out_method }) };
+  return {
+    actor_name,
+    ...(user_name === undefined ? {} : { user_name: typeof user_name === 'string' && user_name.trim() !== '' ? user_name : null }),
+    reason,
+    expires_at,
+    sign_out_url,
+    ...(sign_out_method === undefined ? {} : { sign_out_method }),
+  };
 }
 
 export interface ViewAsBannerCopy {
@@ -72,7 +85,10 @@ export interface ViewAsBannerProps {
   components: ViewAsBannerComponents;
   /** The view-as payload; nothing renders when it is `null` or `undefined`. */
   viewAs: ViewAsContext | null | undefined;
-  /** The person viewed as (the signed-in account), for the heading. */
+  /**
+   * The person viewed as (the signed-in account), for the heading. Defaults to the payload's
+   * `user_name`; pass it to override.
+   */
   personName?: string;
   /** The CSRF token; read from `<meta name="csrf-token">` after mount when omitted. */
   csrfToken?: string;
@@ -184,7 +200,7 @@ export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy =
   return (
     <section aria-label={text.label} className={className ?? 'flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm'} data-view-as-banner="">
       <div className="space-y-1">
-        <p className="font-medium">{text.title(personName)}</p>
+        <p className="font-medium">{text.title(personName ?? viewAs.user_name ?? undefined)}</p>
         <p>{text.viewedBy(viewAs.actor_name)}</p>
         {viewAs.reason.trim() !== '' ? <p>{text.reason(viewAs.reason)}</p> : null}
         {expired ? (
