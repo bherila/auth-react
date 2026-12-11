@@ -45,9 +45,16 @@ describe('viewAsContextFrom', () => {
       { ...viewAs, sign_out_url: '//evil.example.test/logout' },
       { ...viewAs, sign_out_url: '/\\evil.example.test/logout' },
       { ...viewAs, sign_out_method: 1 },
+      { ...viewAs, user_name: 7 },
     ]) {
       expect(viewAsContextFrom(bad)).toBeNull();
     }
+  });
+
+  it('keeps the name of the person viewed as, and treats null or blank as no name', () => {
+    expect(viewAsContextFrom({ ...viewAs, user_name: 'Synthetic Member' })).toEqual({ ...viewAs, user_name: 'Synthetic Member' });
+    expect(viewAsContextFrom({ ...viewAs, user_name: null })).toEqual({ ...viewAs, user_name: null });
+    expect(viewAsContextFrom({ ...viewAs, user_name: '  ' })).toEqual({ ...viewAs, user_name: null });
   });
 });
 
@@ -75,6 +82,19 @@ describe('ViewAsBanner', () => {
     expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
     expect(screen.getByText('Opened by Synthetic Support')).toBeTruthy();
     expect(screen.getByText('Reason: Reproducing a reported display problem')).toBeTruthy();
+  });
+
+  it('names the person from the payload when no personName is given', () => {
+    render(<ViewAsBanner components={components} viewAs={{ ...viewAs, user_name: 'Synthetic Member' }} now={() => START} />);
+
+    expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
+  });
+
+  it('prefers an explicit personName to the payload', () => {
+    render(<ViewAsBanner components={components} viewAs={{ ...viewAs, user_name: 'Payload Name' }} personName="Synthetic Member" now={() => START} />);
+
+    expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
+    expect(screen.queryByText('Viewing as Payload Name')).toBeNull();
   });
 
   it('omits an empty reason and uses a generic heading without a name', () => {

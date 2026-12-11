@@ -399,6 +399,7 @@ with the page (Inertia props, a JSON script tag) and validate it with `viewAsCon
 ```json
 {
   "actor_name": "Synthetic Support",
+  "user_name": "Synthetic Member",
   "reason": "Reproducing a reported display problem",
   "expires_at": "2026-12-05T12:15:00Z",
   "sign_out_url": "/logout",
@@ -409,11 +410,12 @@ with the page (Inertia props, a JSON script tag) and validate it with `viewAsCon
 ```tsx
 import { ViewAsBanner, viewAsContextFrom } from 'bwh-auth';
 
-<ViewAsBanner components={{ Button }} viewAs={viewAsContextFrom(props.viewAs)} personName={props.user.name} />
+<ViewAsBanner components={{ Button }} viewAs={viewAsContextFrom(props.viewAs)} />
 ```
 
 It renders nothing for `null`. Otherwise a region labelled "Viewing as another person" shows the person
-viewed as (`personName`, optional), who opened the view, the reason (omitted when empty), and a
+viewed as (`personName` when given, otherwise the payload's `user_name`; a generic heading when
+neither is set), who opened the view, the reason (omitted when empty), and a
 `role="timer"` countdown to `expires_at` that starts after mount, so server rendering and hydration
 match. Once the deadline passes it says so once (`role="status"`) and calls `onExpire()`; the server
 ends the session on the next request.
