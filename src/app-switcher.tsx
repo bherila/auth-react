@@ -10,6 +10,8 @@ export interface AppSwitcherConfig {
   providerUrl: string;
   /** Optional sign-in snapshot, in provider display order. */
   applications?: unknown;
+  /** Local artwork by normalized launch URL. The registry key also determines the fallback tint. */
+  artwork?: Record<string, { key: string; src?: string }>;
   launcherPath?: string;
   accountPath?: string;
 }
@@ -21,7 +23,7 @@ export interface AppSwitcherProps {
   currentAppKey?: string;
   align?: 'start' | 'end';
   className?: string;
-  /** Use local artwork when available. No icon requests are made by default. */
+  /** Override the configured artwork and fallback glyph. */
   renderIcon?: (application: RelyingApplication) => React.ReactNode;
   copy?: Partial<{ trigger: string; title: string; all: string; account: string }>;
 }
@@ -46,14 +48,60 @@ function providerLinks({ providerUrl, launcherPath = '/applications', accountPat
 export function AppSwitcher({ config, ...props }: AppSwitcherProps) {
   const links = config && providerLinks(config);
   if (!config || !links) return null;
-  return <SwitcherPanel {...props} links={links} applications={relyingApplicationsFrom(config.applications)} />;
+  return <SwitcherPanel {...props} links={links} artwork={config.artwork} applications={relyingApplicationsFrom(config.applications)} />;
+}
+
+const tints = [
+  'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300',
+  'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+  'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+  'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+  'bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
+  'bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300',
+];
+
+// Match the provider's unsigned crc32(key) % 6, including UTF-8 keys.
+function tint(key: string) {
+  let crc = -1;
+  for (const byte of new TextEncoder().encode(key)) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return tints[(~crc >>> 0) % tints.length];
+}
+
+function TileIcon({ app, artwork, children }: {
+  app: RelyingApplication;
+  artwork: AppSwitcherConfig['artwork'];
+  children: React.ReactNode;
+}) {
+  const entry = artwork?.[app.url];
+  const key = typeof entry?.key === 'string' && entry.key ? entry.key : app.key;
+  const src = entry?.src;
+  const [failed, setFailed] = React.useState<string>();
+  const local = typeof src === 'string' && /^\/(?:[\w~-]+\/)*[\w~-]+(?:\.[\w~-]+)*$/.test(src);
+  return (
+    <span aria-hidden="true" className={`relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl shadow-sm ring-1 ring-black/5 dark:ring-white/10 sm:size-14 ${tint(key)}`}>
+      {children ?? <>
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="M10 4v4 M2 8h20 M6 4v4" />
+        </svg>
+        {local && src !== failed && (
+          <img key={src} alt="" src={src} width={56} height={56} decoding="async" referrerPolicy="no-referrer"
+            onError={() => setFailed(src)} className="absolute inset-0 size-full bg-white object-cover dark:bg-slate-900" />
+        )}
+      </>}
+    </span>
+  );
 }
 
 function SwitcherPanel({
-  links, applications, components, currentAppKey, align = 'end', className, renderIcon, copy,
+  links, applications, artwork, components, currentAppKey, align = 'end', className, renderIcon, copy,
 }: Omit<AppSwitcherProps, 'config'> & {
   links: NonNullable<ReturnType<typeof providerLinks>>;
   applications: RelyingApplication[];
+  artwork: AppSwitcherConfig['artwork'];
 }) {
   const { Button } = resolveAuthButtonComponent(components);
   const text = { trigger: 'Switch apps', title: 'Your applications', all: 'All applications', account: 'Account and security', ...copy };
@@ -92,20 +140,18 @@ function SwitcherPanel({
       </Button>
       {open && (
         <nav id={panelId} aria-label={text.title}
-          className={`absolute top-full z-50 mt-2 max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 text-left text-slate-950 shadow-lg dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 ${align === 'start' ? 'left-0' : 'right-0'}`}>
+          className={`absolute top-full z-50 mt-2 max-h-[70dvh] w-80 sm:w-[26rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 text-left text-slate-950 shadow-lg dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 ${align === 'start' ? 'left-0' : 'right-0'}`}>
           <div className="px-3 py-2">
             <p className="text-sm font-semibold">{text.title}</p>
             <p className="truncate text-xs text-slate-500 dark:text-slate-400">{links.host}</p>
           </div>
           {applications.length > 0 && (
-            <ul role="list" className="grid grid-cols-3 gap-1 border-b border-slate-200 pb-2 dark:border-slate-700">
+            <ul role="list" className="grid grid-cols-3 gap-1 border-b border-slate-200 pb-2 dark:border-slate-700 sm:grid-cols-4">
               {applications.map((app, index) => (
                 <li key={app.key + ':' + index}>
                   <a href={app.url} referrerPolicy="no-referrer" aria-current={app.key === currentAppKey ? 'true' : undefined}
                     className="flex h-full flex-col items-center gap-1.5 rounded-xl p-2 text-center text-sm font-medium hover:bg-slate-100 focus-visible:ring-2 aria-[current=true]:bg-slate-100 dark:hover:bg-slate-800 dark:aria-[current=true]:bg-slate-800">
-                    <span aria-hidden="true" className="flex size-11 items-center justify-center overflow-hidden rounded-xl bg-sky-100 text-lg font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200">
-                      {renderIcon?.(app) ?? Array.from(app.name)[0].toUpperCase()}
-                    </span>
+                    <TileIcon app={app} artwork={artwork}>{renderIcon?.(app)}</TileIcon>
                     <span className="max-w-full break-words leading-tight">{app.name}</span>
                   </a>
                 </li>

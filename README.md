@@ -63,8 +63,20 @@ has a `key`, `name` and absolute `url`. Use only the current user's list from th
 The full launcher reflects subsequent changes to access. Links navigate normally across
 domains. The component needs no provider credentials, iframe or cross-origin fetch.
 
-Use `align="start"` for a left-hand trigger, `renderIcon` for local artwork in place of
-initials, and `copy` to customize labels. For Tailwind v4, include the package in your
+To match the provider's icons, pass an optional `artwork` map in the configuration.
+Index it by the normalized absolute launch URL. Supply the registry key for the
+window glyph's tint and a root-relative image path for custom artwork.
+
+```ts
+artwork: {
+  'https://notes.example.test/start': { key: 'notes', src: '/assets/notes.png' },
+}
+```
+
+Only include entries for this person's applications. Icons load from the current
+site when the panel opens. Missing images fall back to the colored window glyph.
+Use `align="start"` for a left-hand trigger, `renderIcon` to override the tile contents,
+and `copy` to customize labels. For Tailwind v4, include the package in your
 stylesheet scan, adjusting the path relative to that file, e.g.
 `@source "../node_modules/bwh-auth/dist/index.js";`.
 

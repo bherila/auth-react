@@ -753,6 +753,11 @@ export interface AppSwitcherConfig {
   providerUrl: string;
   /** Optional sign-in snapshot, in provider display order. */
   applications?: unknown;
+  /** Local artwork by normalized launch URL. The registry key also determines the fallback tint. */
+  artwork?: Record<string, {
+    key: string;
+    src?: string;
+  }>;
   launcherPath?: string;
   accountPath?: string;
 }
@@ -763,7 +768,7 @@ export interface AppSwitcherProps {
   currentAppKey?: string;
   align?: 'start' | 'end';
   className?: string;
-  /** Use local artwork when available. No icon requests are made by default. */
+  /** Override the configured artwork and fallback glyph. */
   renderIcon?: (application: RelyingApplication) => React.ReactNode;
   copy?: Partial<{
     trigger: string;
