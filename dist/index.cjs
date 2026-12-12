@@ -3340,7 +3340,143 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 		}) : null]
 	});
 }
+// src/app-switcher.tsx
+function providerLinks({ providerUrl, launcherPath = "/applications", accountPath = "/settings" }) {
+	if (typeof providerUrl !== "string" || ![launcherPath, accountPath].every((path) => typeof path === "string" && /^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\/?$/.test(path))) return null;
+	try {
+		const base = new URL(providerUrl);
+		if (!(base.protocol === "http:" && [
+			"localhost",
+			"127.0.0.1",
+			"[::1]"
+		].includes(base.hostname)) && base.protocol !== "https:" || base.username || base.password || /[?#]/.test(base.href)) return null;
+		const prefix = base.href.replace(/\/+$/, "");
+		return {
+			launcher: prefix + launcherPath,
+			account: prefix + accountPath,
+			host: base.host
+		};
+	} catch {
+		return null;
+	}
+}
+/** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
+function AppSwitcher({ config, ...props }) {
+	const links = config && providerLinks(config);
+	if (!config || !links) return null;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitcherPanel, {
+		...props,
+		links,
+		applications: relyingApplicationsFrom(config.applications)
+	});
+}
+function SwitcherPanel({ links, applications, components, currentAppKey, align = "end", className, renderIcon, copy }) {
+	const { Button } = resolveAuthButtonComponent(components);
+	const text = {
+		trigger: "Switch apps",
+		title: "Your applications",
+		all: "All applications",
+		account: "Account and security",
+		...copy
+	};
+	const panelId = react.useId();
+	const root = react.useRef(null);
+	const [open, setOpen] = react.useState(false);
+	react.useEffect(() => {
+		if (!open) return;
+		const outside = (event) => {
+			if (root.current && !event.composedPath().includes(root.current)) setOpen(false);
+		};
+		document.addEventListener("pointerdown", outside);
+		document.addEventListener("focusin", outside);
+		return () => {
+			document.removeEventListener("pointerdown", outside);
+			document.removeEventListener("focusin", outside);
+		};
+	}, [open]);
+	function escape(event) {
+		if (event.key !== "Escape" || !open) return;
+		event.preventDefault();
+		event.stopPropagation();
+		setOpen(false);
+		root.current?.querySelector("button")?.focus();
+	}
+	const linkStyle = "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-slate-100 focus-visible:ring-2 dark:hover:bg-slate-800";
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		ref: root,
+		"data-app-switcher": "",
+		className: className ? "relative inline-flex " + className : "relative inline-flex",
+		onKeyDown: escape,
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+			type: "button",
+			variant: "ghost",
+			size: "icon",
+			"aria-label": text.trigger,
+			title: text.trigger,
+			"aria-expanded": open,
+			"aria-controls": open ? panelId : void 0,
+			onClick: () => setOpen(!open),
+			children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.LayoutGrid, {
+				"aria-hidden": "true",
+				size: 20
+			})
+		}), open && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("nav", {
+			id: panelId,
+			"aria-label": text.title,
+			className: `absolute top-full z-50 mt-2 max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 text-left text-slate-950 shadow-lg dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 ${align === "start" ? "left-0" : "right-0"}`,
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					className: "px-3 py-2",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "text-sm font-semibold",
+						children: text.title
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "truncate text-xs text-slate-500 dark:text-slate-400",
+						children: links.host
+					})]
+				}),
+				applications.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+					role: "list",
+					className: "grid grid-cols-3 gap-1 border-b border-slate-200 pb-2 dark:border-slate-700",
+					children: applications.map((app, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+						href: app.url,
+						referrerPolicy: "no-referrer",
+						"aria-current": app.key === currentAppKey ? "true" : void 0,
+						className: "flex h-full flex-col items-center gap-1.5 rounded-xl p-2 text-center text-sm font-medium hover:bg-slate-100 focus-visible:ring-2 aria-[current=true]:bg-slate-100 dark:hover:bg-slate-800 dark:aria-[current=true]:bg-slate-800",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							"aria-hidden": "true",
+							className: "flex size-11 items-center justify-center overflow-hidden rounded-xl bg-sky-100 text-lg font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200",
+							children: renderIcon?.(app) ?? Array.from(app.name)[0].toUpperCase()
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+							className: "max-w-full break-words leading-tight",
+							children: app.name
+						})]
+					}) }, app.key + ":" + index))
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+					href: links.launcher,
+					referrerPolicy: "no-referrer",
+					className: linkStyle,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.ArrowUpRight, {
+						"aria-hidden": "true",
+						size: 16
+					}), text.all]
+				}),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
+					href: links.account,
+					referrerPolicy: "no-referrer",
+					className: linkStyle,
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.UserRound, {
+						"aria-hidden": "true",
+						size: 16
+					}), text.account]
+				})
+			]
+		})]
+	});
+}
 exports.ApiCredentialsSection = ApiCredentialsSection;
+exports.AppSwitcher = AppSwitcher;
 exports.AuthBrowserHelp = AuthBrowserHelp;
 exports.ChangePasswordForm = ChangePasswordForm;
 exports.EmailCodeForm = EmailCodeForm;

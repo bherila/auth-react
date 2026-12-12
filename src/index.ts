@@ -11,3 +11,4 @@ export * from './scope-selection';
 export * from './auth-browser-help';
 export * from './sign-in-history';
 export * from './view-as-banner';
+export * from './app-switcher';
