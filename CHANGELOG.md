@@ -5,6 +5,11 @@ and on the GitHub releases page.
 
 ## Unreleased
 
+- App switcher tiles now support local artwork with color-matched window glyphs
+  for missing icons and a fourth column on larger screens.
+
+## 0.8.0
+
 - Added `AppSwitcher`, `AppSwitcherProps` and `AppSwitcherConfig` for signed-in navigation.
   A configured identity provider supplies the full launcher and account destinations.
   An optional application list adds direct links to the panel.

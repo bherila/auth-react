@@ -22,6 +22,39 @@ const href = (name: string) => screen.getByRole('link', { name }).getAttribute('
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('AppSwitcher', () => {
+  it('matches local artwork by launch URL and falls back to the registry tint after a load error', () => {
+    const artwork = {
+      [applications[0].url]: { key: 'calendar', src: '/assets/example.png' },
+      'https://unlisted.example.test/': { key: 'unlisted', src: '/assets/other.png' },
+    };
+    render(<AppSwitcher components={components} config={{ ...config, artwork }} />);
+    expect(document.querySelector('img')).toBeNull();
+    fireEvent.click(trigger());
+    const link = screen.getByRole('link', { name: 'Notes' });
+    expect(document.querySelectorAll('img')).toHaveLength(1);
+    const image = link.querySelector('img')!;
+    expect(image.getAttribute('src')).toBe('/assets/example.png');
+    expect(image.referrerPolicy || image.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(image.alt).toBe('');
+    fireEvent.error(image);
+    expect(link.querySelector('img')).toBeNull();
+    expect(link.querySelector('svg')?.parentElement?.classList.contains('bg-sky-100')).toBe(true);
+    expect(href('Notes')).toBe(applications[0].url);
+  });
+
+  it('uses a stable window glyph without artwork, rejects external images and respects custom renderers', () => {
+    const artwork = { [applications[1].url]: { key: 'calendar', src: '//images.example.test/a.png' } };
+    const props = { components, config: { ...config, artwork } };
+    const { rerender } = render(<AppSwitcher {...props} />);
+    fireEvent.click(trigger());
+    const link = screen.getByRole('link', { name: 'Notes' });
+    expect(link.querySelector('svg')?.parentElement?.classList.contains('bg-violet-100')).toBe(true);
+    expect(document.querySelector('img')).toBeNull();
+    rerender(<AppSwitcher {...props} renderIcon={() => <span data-custom="" />} />);
+    expect(link.querySelector('[data-custom]')).not.toBeNull();
+    expect(link.querySelector('svg')).toBeNull();
+  });
+
   it('renders only a closed trigger on the server and nothing without configuration', () => {
     expect(renderToString(<AppSwitcher components={components} config={null} />)).toEqual('');
     const html = renderToString(<AppSwitcher components={components} config={config} />);
