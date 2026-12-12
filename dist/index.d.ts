@@ -748,4 +748,30 @@ export declare function formatViewAsRemaining(milliseconds: number): string;
  * follow. The countdown starts after mount, so server rendering and the first client render match.
  */
 export declare function ViewAsBanner({ components, viewAs, personName, csrfToken, copy, className, onExpire, now }: ViewAsBannerProps): React.JSX.Element | null;
+export interface AppSwitcherConfig {
+  /** Trusted deployment setting, including the mount path for an embedded provider. */
+  providerUrl: string;
+  /** Optional sign-in snapshot, in provider display order. */
+  applications?: unknown;
+  launcherPath?: string;
+  accountPath?: string;
+}
+export interface AppSwitcherProps {
+  /** Pass null for guests and while viewing as someone else. */
+  config: AppSwitcherConfig | null | undefined;
+  components: AuthButtonComponentInput;
+  currentAppKey?: string;
+  align?: 'start' | 'end';
+  className?: string;
+  /** Use local artwork when available. No icon requests are made by default. */
+  renderIcon?: (application: RelyingApplication) => React.ReactNode;
+  copy?: Partial<{
+    trigger: string;
+    title: string;
+    all: string;
+    account: string;
+  }>;
+}
+/** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
+export declare function AppSwitcher({ config, ...props }: AppSwitcherProps): React.JSX.Element | null;
 export {};

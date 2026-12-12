@@ -5,6 +5,13 @@ and on the GitHub releases page.
 
 ## Unreleased
 
+- Added `AppSwitcher`, `AppSwitcherProps` and `AppSwitcherConfig` for signed-in navigation.
+  A configured identity provider supplies the full launcher and account destinations.
+  An optional application list adds direct links to the panel.
+- The view-as banner can use the person's display name from the page payload.
+
+## Earlier changes
+
 All changes are additive: new optional props and new exports. Omitted props keep the current
 behaviour, apart from the fixes listed under "Changed".
 

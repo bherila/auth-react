@@ -27,6 +27,7 @@ The companion Laravel API package is
 - `AuthBrowserHelp`
 - `SignInHistory`
 - `ViewAsBanner`
+- `AppSwitcher`
 
 Applications that sign people in through the identity provider
 ([Auth Manager](https://github.com/bherila/auth-manager), with auth-laravel's relying-party
@@ -35,6 +36,37 @@ sign-in) mount none of `LoginForm`, `SignupForm`, `PasswordResetRequestForm`,
 sign in, reset their password, manage passkeys and redeem invite codes at the provider; the
 provider itself mounts `PasskeySection` and uses the passkey helpers. The credential forms stay
 for an application that keeps credentials of its own.
+
+## App switcher
+
+Place the grid button at the end of a signed-in header. Inject the application's button
+and pass a configuration from the signed-in page or account response. Use `null` for guests
+and when viewing as another person.
+
+```tsx
+import { AppSwitcher, type AppSwitcherConfig } from 'bwh-auth'
+import { Button } from './button'
+
+export function AccountLinks({ switcher }: { switcher: AppSwitcherConfig | null }) {
+  return <AppSwitcher components={{ Button }} config={switcher} currentAppKey="notes" />
+}
+```
+
+The minimum configuration is `{ providerUrl: 'https://identity.example.test' }`.
+The panel always links to **All applications** and **Account and security**. It uses
+`/applications` and `/settings` under the configured provider base, including any mount
+path. Override `launcherPath` or `accountPath` for other routes. Use a trusted deployment
+setting for the HTTPS base. Loopback HTTP is supported for development.
+
+Pass the provider's sign-in snapshot as `applications` for one-click tiles. Each entry
+has a `key`, `name` and absolute `url`. Use only the current user's list from the server.
+The full launcher reflects subsequent changes to access. Links navigate normally across
+domains. The component needs no provider credentials, iframe or cross-origin fetch.
+
+Use `align="start"` for a left-hand trigger, `renderIcon` for local artwork in place of
+initials, and `copy` to customize labels. For Tailwind v4, include the package in your
+stylesheet scan, adjusting the path relative to that file, e.g.
+`@source "../node_modules/bwh-auth/dist/index.js";`.
 
 ## Relying-party helpers
 

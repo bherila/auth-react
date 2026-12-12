@@ -38,10 +38,10 @@ for (const peer of peers) {
     const readExports = (path, file) => declarationExports(readFileSync(join(path, file), 'utf8'));
     const baselineExports = readExports(baseline, 'dist/index.d.ts');
     // Runtime values added since the baseline, then type-only exports added since it.
-    const additions = ['AuthBrowserHelp', 'EmailCodeForm', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
+    const additions = ['AppSwitcher', 'AuthBrowserHelp', 'EmailCodeForm', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
       'ViewAsBanner', 'confirmPasskey', 'confirmPasswordForPasskey', 'detectAuthBrowserIssues', 'formatViewAsRemaining',
       'parseAuthAuditLogPage', 'readAuthBrowserEnvironment', 'viewAsContextFrom'];
-    const typeAdditions = ['type AuthAuditEvent', 'type AuthAuditLogEntry', 'type AuthAuditLogPage', 'type AuthBrowserEnvironment',
+    const typeAdditions = ['type AppSwitcherConfig', 'type AppSwitcherProps', 'type AuthAuditEvent', 'type AuthAuditLogEntry', 'type AuthAuditLogPage', 'type AuthBrowserEnvironment',
       'type AuthBrowserHelpComponents', 'type AuthBrowserHelpCopy', 'type AuthBrowserHelpProps', 'type AuthBrowserIssue',
       'type AuthBrowserIssueKind', 'type AuthFormMethod', 'type ChangePasswordFormProps', 'type EmailCodeFormActions', 'type EmailCodeFormCopy',
       'type EmailCodeFormProps', 'type SignInHistoryComponents', 'type SignInHistoryProps', 'type SignInHistoryRequest', 'type TwoFactorFormProps',
@@ -83,6 +83,7 @@ for (const bundle of [esm, cjs]) {
   assert.deepEqual(bundle.detectAuthBrowserIssues({ webdriver: true }), [{ kind: 'automated' }]);
   assert.match(renderToStaticMarkup(createElement(bundle.SignInHistory, { components })), /Loading sign-in history/);
   assert.equal(bundle.parseAuthAuditLogPage({ data: [] })?.data.length, 0);
+  assert.match(renderToStaticMarkup(createElement(bundle.AppSwitcher, { components, config: { providerUrl: 'https://identity.example.test' } })), /Switch apps/);
   // The countdown starts after mount; the server renders who is viewing and the stop form.
   const viewAs = bundle.viewAsContextFrom({ actor_name: 'Synthetic Support', reason: 'Packed check', expires_at: '2026-12-05T12:15:00Z', sign_out_url: '/logout' });
   assert.match(renderToStaticMarkup(createElement(bundle.ViewAsBanner, { components, viewAs, csrfToken: 'packed' })), /Opened by Synthetic Support.*action="[^"]*logout"/);
