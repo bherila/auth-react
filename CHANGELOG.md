@@ -3,7 +3,7 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
-## Unreleased
+## 0.9.1
 
 - `PasskeySection` now prompts for a password or existing passkey when auth-laravel
   requires recent confirmation for removal, then retries the selected removal once.
