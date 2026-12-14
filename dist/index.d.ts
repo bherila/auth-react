@@ -779,4 +779,102 @@ export interface AppSwitcherProps {
 }
 /** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
 export declare function AppSwitcher({ config, ...props }: AppSwitcherProps): React.JSX.Element | null;
+/**
+ * Pure selection model for a multi-select list, following the platform file-manager convention:
+ * a plain click or arrow key replaces the selection, Cmd/Ctrl toggles one item, and Shift selects
+ * the range from the anchor. The hook in `use-list-selection` adds the DOM wiring.
+ */
+export interface ListSelectionState {
+  /** Selected keys. Order carries no meaning: read them in list order through `orderedSelection`. */
+  selected: ReadonlySet<string>;
+  /** Where a Shift range starts: the last item clicked or toggled without Shift. */
+  anchor: string | null;
+  /** The item that holds the roving tab stop. */
+  focused: string | null;
+}
+export interface ListSelectionModifiers {
+  /** Shift: select the range from the anchor. */
+  shift?: boolean;
+  /** Cmd on macOS, Ctrl elsewhere: toggle one item, or add a range to the selection. */
+  toggle?: boolean;
+}
+export type ListSelectionAction = ({
+  type: 'click';
+  key: string;
+} & ListSelectionModifiers) | ({
+  type: 'move';
+  key: string;
+} & ListSelectionModifiers) | ({
+  type: 'space';
+  key: string;
+} & ListSelectionModifiers) | {
+  type: 'selectAll';
+} | {
+  type: 'clear';
+} | {
+  type: 'set';
+  keys: Iterable<string>;
+  focus?: string | null;
+} |
+/**
+ * Drop keys that left the list. With `previous`, the list before the change, a focused item that
+ * left passes the focus to its nearest surviving neighbour, the next one first.
+ */
+{
+  type: 'prune';
+  previous?: readonly string[];
+};
+export declare const emptyListSelection: ListSelectionState;
+/** The keys between `from` and `to` inclusive, in list order. */
+export declare function selectionRange(keys: readonly string[], from: string | null, to: string): string[];
+/** The selected keys in list order, dropping any that are no longer listed. */
+export declare function orderedSelection(keys: readonly string[], selected: ReadonlySet<string>): string[];
+/**
+ * Applies one action. `keys` is the list as currently rendered, in display order; an action on a
+ * key that is not listed changes nothing.
+ */
+export declare function listSelectionReducer(state: ListSelectionState, action: ListSelectionAction, keys: readonly string[]): ListSelectionState;
+export interface UseListSelectionOptions {
+  /** Item keys in display order. Selected keys that leave the list are dropped. */
+  keys: readonly string[];
+  /** Selection for the first render. */
+  defaultSelectedKeys?: Iterable<string>;
+  /** Called with the selected keys, in list order, whenever the selection changes. */
+  onSelectionChange?: (keys: string[]) => void;
+  /** Enter on the focused item. */
+  onAction?: (key: string) => void;
+  /** Delete or Backspace while items are selected, with those keys in list order. */
+  onDelete?: (keys: string[]) => void;
+}
+type ListProps = React.HTMLAttributes<HTMLElement>;
+type OptionProps = React.HTMLAttributes<HTMLElement> & {
+  ref: (element: HTMLElement | null) => void;
+};
+export interface UseListSelectionResult {
+  /** Selected keys in list order. */
+  selectedKeys: string[];
+  /** The item holding the tab stop, if any. */
+  focusedKey: string | null;
+  isSelected: (key: string) => boolean;
+  /** Replace the selection. The focus moves to `focus`, or else to the first selected key. */
+  setSelection: (keys: Iterable<string>, focus?: string | null) => void;
+  selectAll: () => void;
+  clearSelection: () => void;
+  dispatch: (action: ListSelectionAction) => void;
+  /** Spread on the list element (for example a `ul`). Pass your own handlers to have them merged. */
+  getListProps: (props?: ListProps) => ListProps;
+  /** Spread on each item. Pass your own handlers to have them merged. */
+  getOptionProps: (key: string, props?: React.HTMLAttributes<HTMLElement>) => OptionProps;
+}
+/**
+ * Headless multi-select for a list, with no UI of its own.
+ *
+ * Mouse: click selects one item, Cmd/Ctrl-click toggles one, Shift-click selects a range from the
+ * last item clicked, and Cmd/Ctrl+Shift-click adds that range.
+ * Keyboard: arrows move and select, Shift+arrow extends, Cmd/Ctrl+arrow moves the focus only,
+ * Space toggles the focused item (Shift+Space selects the range to it), Home/End jump to the ends,
+ * Cmd/Ctrl+A selects all, Escape clears, Enter calls `onAction`, Delete/Backspace call `onDelete`.
+ * The list is one tab stop (roving tabindex), marked up as an ARIA multi-select listbox.
+ */
+export declare function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onAction, onDelete }: UseListSelectionOptions): UseListSelectionResult;
 export {};

@@ -29,6 +29,8 @@ The companion Laravel API package is
 - `ViewAsBanner`
 - `AppSwitcher`
 
+Headless helpers: `useListSelection` (multi-select lists), `relyingApplicationsFrom`.
+
 Applications that sign people in through the identity provider
 ([Auth Manager](https://github.com/bherila/auth-manager), with auth-laravel's relying-party
 sign-in) mount none of `LoginForm`, `SignupForm`, `PasswordResetRequestForm`,
@@ -79,6 +81,48 @@ Use `align="start"` for a left-hand trigger, `renderIcon` to override the tile c
 and `copy` to customize labels. For Tailwind v4, include the package in your
 stylesheet scan, adjusting the path relative to that file, e.g.
 `@source "../node_modules/bwh-auth/dist/index.js";`.
+
+## Multi-select lists: `useListSelection`
+
+A headless hook for a list where people select several rows, for example to remove them in one
+step. It renders nothing: spread its prop getters on your own list and rows.
+
+```tsx
+import { useListSelection } from 'bwh-auth';
+
+const selection = useListSelection({
+  keys: people.map((person) => person.id),
+  onDelete: (ids) => stageRemoval(ids),
+});
+
+<ul {...selection.getListProps({ 'aria-label': 'People' })}>
+  {people.map((person) => (
+    <li key={person.id} {...selection.getOptionProps(person.id)} className="data-[selected]:bg-muted">
+      {person.name}
+    </li>
+  ))}
+</ul>
+```
+
+It follows the file-manager convention:
+
+| Input | Effect |
+| --- | --- |
+| Click | Selects only that row |
+| Cmd-click (macOS) or Ctrl-click | Adds or removes one row |
+| Shift-click | Selects the range from the last row clicked; Cmd/Ctrl+Shift adds the range |
+| Up / Down | Moves and selects; with Shift extends the range; with Cmd/Ctrl moves the focus only |
+| Space | Adds or removes the focused row; Shift+Space selects the range to it |
+| Home / End | Jumps to the first or last row (Shift extends) |
+| Cmd/Ctrl+A, Escape | Selects all, clears |
+| Enter, Delete/Backspace | Calls `onAction(key)`, `onDelete(selectedKeys)` |
+
+The list is one tab stop (roving `tabIndex`) and is marked up as `role="listbox"` with
+`aria-multiselectable`; rows get `role="option"`, `aria-selected` and a `data-selected` attribute
+for styling. Clicks and keys on a button, link or field inside a row are left to that control.
+Keys that leave `keys` drop out of the selection. `selectedKeys` is always in list order, and
+`setSelection`, `selectAll` and `clearSelection` change it from code. The pure
+`listSelectionReducer` is exported for lists that keep the state elsewhere.
 
 ## Relying-party helpers
 
@@ -412,8 +456,9 @@ endpoint. The endpoint exists only when the app sets `bherila-auth.audit.routes_
 - Query: `per_page` (1–100, default 20) and `page`.
 - Response: Laravel's paginator (`current_page`, `last_page`, `per_page`, `total`, `next_page_url`,
   ..., `data`), newest first. Each row is an `AuthAuditLogEntry`: `id`, `event`, `auth_method`
-  (`password`, `passkey`, `two_factor` or `null`), `succeeded`, `reason`, `ip_address` (text),
-  `user_agent`, `is_suspicious`, `metadata`, `created_at`, and the other audit columns.
+  (`password`, `passkey`, `two_factor`, `oauth` and others the server records, or `null`),
+  `succeeded`, `reason`, `ip_address` (text), `user_agent`, `is_suspicious`, `metadata`,
+  `created_at`, and the other audit columns.
 
 ```tsx
 import { SignInHistory } from 'bwh-auth';
@@ -555,13 +600,13 @@ Passkey components default to the Laravel package routes:
 
 ## Development toolchain
 
-Use pnpm 12.23.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
+Use pnpm 12.29.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
 ranges match the build/test dependencies; CI covers both minimum versions and
 Node 26. Run focused checks locally and use CI for the full tests, typecheck,
 build and packed-consumer matrix.
 
 Typechecking and declaration generation use the native TypeScript 7.0.2 compiler.
-The build uses exact tsdown 0.23.7 with rolldown-plugin-dts pinned to 0.30.2,
+The build uses exact tsdown 0.23.8 with rolldown-plugin-dts pinned to 0.30.2,
 whose `tsgo` backend supports the TS7.0 CLI. That fallback is deprecated upstream;
 requalify the build and packed-consumer matrix before changing either pin or
 moving to the TS7.1 API backend. No classic TypeScript compiler or ESLint engine
