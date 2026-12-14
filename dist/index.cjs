@@ -3696,7 +3696,7 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 	}, [state.selected]);
 	const elements = react.useRef(/* @__PURE__ */ new Map());
 	const refs = react.useRef(/* @__PURE__ */ new Map());
-	const focusPending = react.useRef(false);
+	const focusPending = react.useRef(null);
 	const previousKeys = react.useRef(keys);
 	const signature = keys.join("\0");
 	react.useEffect(() => {
@@ -3713,8 +3713,8 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 		});
 	}, [signature, dispatch]);
 	react.useEffect(() => {
-		const pending = focusPending.current;
-		focusPending.current = false;
+		const pending = focusPending.current === true || focusPending.current === state.focused;
+		focusPending.current = null;
 		if (state.focused === null) return;
 		const element = elements.current.get(state.focused);
 		if (!element) return;
@@ -3738,7 +3738,7 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 		const moveTo = (key) => {
 			if (key === void 0) return;
 			event.preventDefault();
-			focusPending.current = true;
+			focusPending.current = key;
 			dispatch({
 				type: "move",
 				key,

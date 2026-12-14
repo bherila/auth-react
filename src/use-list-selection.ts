@@ -97,7 +97,9 @@ export function useListSelection({
   // Keyboard moves the DOM focus with the roving tab stop; clicks already focus their target.
   const elements = React.useRef(new Map<string, HTMLElement>());
   const refs = React.useRef(new Map<string, (element: HTMLElement | null) => void>());
-  const focusPending = React.useRef(false);
+  // The row a keyboard move asked to focus, or true for whichever row survives a removal. A
+  // request the state never acts on (Home on the first row) can then never fire later.
+  const focusPending = React.useRef<string | true | null>(null);
   // When the focused row leaves the list and takes the DOM focus with it, the focus passes to a
   // surviving neighbour so the keyboard keeps working. Focus held elsewhere is left alone.
   const previousKeys = React.useRef(keys);
@@ -113,8 +115,8 @@ export function useListSelection({
     dispatch({ type: 'prune', previous });
   }, [signature, dispatch]);
   React.useEffect(() => {
-    const pending = focusPending.current;
-    focusPending.current = false;
+    const pending = focusPending.current === true || focusPending.current === state.focused;
+    focusPending.current = null;
     if (state.focused === null) return;
     const element = elements.current.get(state.focused);
     if (!element) return;
@@ -140,7 +142,7 @@ export function useListSelection({
     const moveTo = (key: string | undefined) => {
       if (key === undefined) return;
       event.preventDefault();
-      focusPending.current = true;
+      focusPending.current = key;
       dispatch({ type: 'move', key, ...modifiers });
     };
 

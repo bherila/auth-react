@@ -281,6 +281,17 @@ describe('useListSelection', () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 
+  it('never takes focus back for a keyboard move that went nowhere', () => {
+    let current: UseListSelectionResult | null = null;
+    render(<List expose={(selection) => { current = selection; }} />);
+    fireEvent.click(option('A'));
+    fireEvent.keyDown(option('A'), { key: 'Home' });
+    const elsewhere = screen.getByRole('button', { name: 'Pick E' });
+    elsewhere.focus();
+    act(() => current?.setSelection(['c']));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   it('sets the selection programmatically and moves the tab stop to it', () => {
     render(<List />);
     fireEvent.click(screen.getByRole('button', { name: 'Pick E' }));
