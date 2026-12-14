@@ -3504,4 +3504,279 @@ function SwitcherPanel({ links, applications, artwork, components, currentAppKey
 		})]
 	});
 }
-export { ApiCredentialsSection, AppSwitcher, AuthBrowserHelp, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, SIGN_IN_AUDIT_EVENTS, ScopePicker, SignInHistory, SignupForm, TwoFactorForm, ViewAsBanner, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, detectAuthBrowserIssues, formatViewAsRemaining, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, neededBy, parseAuthAuditLogPage, readAuthBrowserEnvironment, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, viewAsContextFrom, withScopes, withoutScopes };
+// src/list-selection.ts
+const emptyListSelection = {
+	selected: /* @__PURE__ */ new Set(),
+	anchor: null,
+	focused: null
+};
+/** The keys between `from` and `to` inclusive, in list order. */
+function selectionRange(keys, from, to) {
+	const end = keys.indexOf(to);
+	if (end < 0) return [];
+	const start = from === null ? -1 : keys.indexOf(from);
+	if (start < 0) return [to];
+	return keys.slice(Math.min(start, end), Math.max(start, end) + 1);
+}
+/** The selected keys in list order, dropping any that are no longer listed. */
+function orderedSelection(keys, selected) {
+	return keys.filter((key) => selected.has(key));
+}
+function withRange(state, keys, key, additive) {
+	const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : key;
+	const range = selectionRange(keys, anchor, key);
+	return {
+		selected: new Set(additive ? [...state.selected, ...range] : range),
+		anchor,
+		focused: key
+	};
+}
+function toggled(state, key) {
+	const selected = new Set(state.selected);
+	if (selected.has(key)) selected.delete(key);
+	else selected.add(key);
+	return {
+		selected,
+		anchor: key,
+		focused: key
+	};
+}
+/**
+* Applies one action. `keys` is the list as currently rendered, in display order; an action on a
+* key that is not listed changes nothing.
+*/
+function listSelectionReducer(state, action, keys) {
+	switch (action.type) {
+		case "click":
+			if (!keys.includes(action.key)) return state;
+			if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle));
+			if (action.toggle) return toggled(state, action.key);
+			return {
+				selected: /* @__PURE__ */ new Set([action.key]),
+				anchor: action.key,
+				focused: action.key
+			};
+		case "move":
+			if (!keys.includes(action.key)) return state;
+			if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle));
+			if (action.toggle) return {
+				...state,
+				focused: action.key
+			};
+			return {
+				selected: /* @__PURE__ */ new Set([action.key]),
+				anchor: action.key,
+				focused: action.key
+			};
+		case "space":
+			if (!keys.includes(action.key)) return state;
+			if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle));
+			return toggled(state, action.key);
+		case "selectAll": return {
+			...state,
+			selected: new Set(keys)
+		};
+		case "clear": return state.selected.size === 0 ? state : {
+			...state,
+			selected: /* @__PURE__ */ new Set()
+		};
+		case "set": {
+			const selected = new Set([...action.keys].filter((key) => keys.includes(key)));
+			const first = orderedSelection(keys, selected)[0] ?? null;
+			const focused = action.focus !== void 0 ? action.focus : first ?? state.focused;
+			return {
+				selected,
+				anchor: first,
+				focused: focused !== null && keys.includes(focused) ? focused : null
+			};
+		}
+		case "prune": {
+			const stale = [...state.selected].some((key) => !keys.includes(key));
+			const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : null;
+			const focused = state.focused !== null && keys.includes(state.focused) ? state.focused : null;
+			if (!stale && anchor === state.anchor && focused === state.focused) return state;
+			return {
+				selected: stale ? new Set(orderedSelection(keys, state.selected)) : state.selected,
+				anchor,
+				focused
+			};
+		}
+	}
+}
+// src/use-list-selection.ts
+/** Cmd on macOS, Ctrl elsewhere. Either is accepted so the list behaves the same in every browser. */
+function toggleModifier(event) {
+	return event.metaKey || event.ctrlKey;
+}
+/** A click on a button, link or field inside the row belongs to that control, not to the row. */
+function fromControl(event) {
+	const control = event.target?.closest?.("button, a[href], input, select, textarea");
+	return Boolean(control && control !== event.currentTarget && event.currentTarget.contains(control));
+}
+/**
+* Headless multi-select for a list, with no UI of its own.
+*
+* Mouse: click selects one item, Cmd/Ctrl-click toggles one, Shift-click selects a range from the
+* last item clicked, and Cmd/Ctrl+Shift-click adds that range.
+* Keyboard: arrows move and select, Shift+arrow extends, Cmd/Ctrl+arrow moves the focus only,
+* Space toggles the focused item (Shift+Space selects the range to it), Home/End jump to the ends,
+* Cmd/Ctrl+A selects all, Escape clears, Enter calls `onAction`, Delete/Backspace call `onDelete`.
+* The list is one tab stop (roving tabindex), marked up as an ARIA multi-select listbox.
+*/
+function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onAction, onDelete }) {
+	const keysRef = React.useRef(keys);
+	keysRef.current = keys;
+	const [state, setState] = React.useState(() => defaultSelectedKeys ? listSelectionReducer(emptyListSelection, {
+		type: "set",
+		keys: defaultSelectedKeys
+	}, keys) : emptyListSelection);
+	const dispatch = React.useCallback((action) => {
+		setState((previous) => listSelectionReducer(previous, action, keysRef.current));
+	}, []);
+	const signature = keys.join("\0");
+	React.useEffect(() => dispatch({ type: "prune" }), [signature, dispatch]);
+	const callbacks = React.useRef({
+		onSelectionChange,
+		onAction,
+		onDelete
+	});
+	callbacks.current = {
+		onSelectionChange,
+		onAction,
+		onDelete
+	};
+	const reported = React.useRef(state.selected);
+	React.useEffect(() => {
+		if (reported.current === state.selected) return;
+		reported.current = state.selected;
+		callbacks.current.onSelectionChange?.(orderedSelection(keysRef.current, state.selected));
+	}, [state.selected]);
+	const elements = React.useRef(/* @__PURE__ */ new Map());
+	const refs = React.useRef(/* @__PURE__ */ new Map());
+	const focusPending = React.useRef(false);
+	React.useEffect(() => {
+		if (!focusPending.current || state.focused === null) return;
+		focusPending.current = false;
+		const element = elements.current.get(state.focused);
+		element?.focus();
+		element?.scrollIntoView?.({ block: "nearest" });
+	}, [state.focused]);
+	const selectedKeys = orderedSelection(keys, state.selected);
+	const tabStop = state.focused ?? selectedKeys[0] ?? keys[0] ?? null;
+	const stateRef = React.useRef(state);
+	stateRef.current = state;
+	const onListKeyDown = React.useCallback((event) => {
+		const list = keysRef.current;
+		const current = [...elements.current].find(([, element]) => element === event.target)?.[0];
+		if (current === void 0 || list.length === 0) return;
+		const index = list.indexOf(current);
+		const modifiers = {
+			shift: event.shiftKey,
+			toggle: toggleModifier(event)
+		};
+		const moveTo = (key) => {
+			if (key === void 0) return;
+			event.preventDefault();
+			focusPending.current = true;
+			dispatch({
+				type: "move",
+				key,
+				...modifiers
+			});
+		};
+		switch (event.key) {
+			case "ArrowDown": return moveTo(list[Math.min(index + 1, list.length - 1)]);
+			case "ArrowUp": return moveTo(list[Math.max(index - 1, 0)]);
+			case "Home": return moveTo(list[0]);
+			case "End": return moveTo(list[list.length - 1]);
+			case " ":
+				event.preventDefault();
+				return dispatch({
+					type: "space",
+					key: current,
+					...modifiers
+				});
+			case "Escape":
+				if (stateRef.current.selected.size === 0) return;
+				event.preventDefault();
+				return dispatch({ type: "clear" });
+			case "Enter":
+				if (!callbacks.current.onAction) return;
+				event.preventDefault();
+				return callbacks.current.onAction(current);
+			case "Delete":
+			case "Backspace": {
+				const chosen = orderedSelection(list, stateRef.current.selected);
+				if (!callbacks.current.onDelete || chosen.length === 0) return;
+				event.preventDefault();
+				return callbacks.current.onDelete(chosen);
+			}
+			default: if (event.key.toLowerCase() === "a" && modifiers.toggle && !event.shiftKey && !event.altKey) {
+				event.preventDefault();
+				dispatch({ type: "selectAll" });
+			}
+		}
+	}, [dispatch]);
+	const getListProps = (props = {}) => ({
+		...props,
+		role: "listbox",
+		"aria-multiselectable": true,
+		onKeyDown: (event) => {
+			props.onKeyDown?.(event);
+			if (!event.defaultPrevented) onListKeyDown(event);
+		}
+	});
+	const refFor = (key) => {
+		let ref = refs.current.get(key);
+		if (!ref) {
+			ref = (element) => {
+				if (element) elements.current.set(key, element);
+				else elements.current.delete(key);
+			};
+			refs.current.set(key, ref);
+		}
+		return ref;
+	};
+	const getOptionProps = (key, props = {}) => {
+		const selected = state.selected.has(key);
+		return {
+			...props,
+			ref: refFor(key),
+			role: "option",
+			"aria-selected": selected,
+			tabIndex: key === tabStop ? 0 : -1,
+			"data-selected": selected ? "" : void 0,
+			onMouseDown: (event) => {
+				props.onMouseDown?.(event);
+				if (event.shiftKey && !event.defaultPrevented) event.preventDefault();
+			},
+			onClick: (event) => {
+				props.onClick?.(event);
+				if (event.defaultPrevented || fromControl(event)) return;
+				dispatch({
+					type: "click",
+					key,
+					shift: event.shiftKey,
+					toggle: toggleModifier(event)
+				});
+				elements.current.get(key)?.focus();
+			}
+		};
+	};
+	return {
+		selectedKeys,
+		focusedKey: state.focused,
+		isSelected: (key) => state.selected.has(key),
+		setSelection: (next, focus) => dispatch({
+			type: "set",
+			keys: next,
+			focus
+		}),
+		selectAll: () => dispatch({ type: "selectAll" }),
+		clearSelection: () => dispatch({ type: "clear" }),
+		dispatch,
+		getListProps,
+		getOptionProps
+	};
+}
+export { ApiCredentialsSection, AppSwitcher, AuthBrowserHelp, ChangePasswordForm, EmailCodeForm, LoginForm, PasskeyLoginButton, PasskeySection, PasswordConfirmationRequiredError, PasswordResetRequestForm, ResetPasswordForm, SIGN_IN_AUDIT_EVENTS, ScopePicker, SignInHistory, SignupForm, TwoFactorForm, ViewAsBanner, arrayBufferToBase64url, authenticateWithPasskey, base64urlToArrayBuffer, closeImplications, confirmPasskey, confirmPasswordForPasskey, describeDuration, detectAuthBrowserIssues, emptyListSelection, formatViewAsRemaining, getCsrfToken, getDefaultPasskeyName, inCatalogOrder, isAbortError, isConditionalMediationAvailable, listSelectionReducer, neededBy, orderedSelection, parseAuthAuditLogPage, readAuthBrowserEnvironment, registerPasskey, relyingApplicationsFrom, restrictImplications, safeApplicationHref, sameSelection, selectionRange, useListSelection, viewAsContextFrom, withScopes, withoutScopes };

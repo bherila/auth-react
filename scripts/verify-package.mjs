@@ -40,12 +40,14 @@ for (const peer of peers) {
     // Runtime values added since the baseline, then type-only exports added since it.
     const additions = ['AppSwitcher', 'AuthBrowserHelp', 'EmailCodeForm', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
       'ViewAsBanner', 'confirmPasskey', 'confirmPasswordForPasskey', 'detectAuthBrowserIssues', 'formatViewAsRemaining',
+      'emptyListSelection', 'listSelectionReducer', 'orderedSelection', 'selectionRange', 'useListSelection',
       'parseAuthAuditLogPage', 'readAuthBrowserEnvironment', 'viewAsContextFrom'];
     const typeAdditions = ['type AppSwitcherConfig', 'type AppSwitcherProps', 'type AuthAuditEvent', 'type AuthAuditLogEntry', 'type AuthAuditLogPage', 'type AuthBrowserEnvironment',
       'type AuthBrowserHelpComponents', 'type AuthBrowserHelpCopy', 'type AuthBrowserHelpProps', 'type AuthBrowserIssue',
       'type AuthBrowserIssueKind', 'type AuthFormMethod', 'type ChangePasswordFormProps', 'type EmailCodeFormActions', 'type EmailCodeFormCopy',
       'type EmailCodeFormProps', 'type SignInHistoryComponents', 'type SignInHistoryProps', 'type SignInHistoryRequest', 'type TwoFactorFormProps',
-      'type ViewAsBannerComponents', 'type ViewAsBannerCopy', 'type ViewAsBannerProps', 'type ViewAsContext'];
+      'type ViewAsBannerComponents', 'type ViewAsBannerCopy', 'type ViewAsBannerProps', 'type ViewAsContext',
+      'type ListSelectionAction', 'type ListSelectionModifiers', 'type ListSelectionState', 'type UseListSelectionOptions', 'type UseListSelectionResult'];
     const expectedExports = [...baselineExports, ...additions, ...typeAdditions].sort();
     assert.deepEqual(readExports(installed, 'dist/index.d.ts'), expectedExports);
     assert.deepEqual(readExports(installed, 'dist/index.d.cts'), expectedExports);
