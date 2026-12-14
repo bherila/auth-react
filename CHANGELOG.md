@@ -5,6 +5,9 @@ and on the GitHub releases page.
 
 ## Unreleased
 
+- `PasskeySection` now prompts for a password or existing passkey when auth-laravel
+  requires recent confirmation for removal, then retries the selected removal once.
+
 ## 0.9.0
 
 - Added `useListSelection`, a headless multi-select hook with Shift-range, Cmd/Ctrl-toggle and

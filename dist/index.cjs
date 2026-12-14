@@ -1250,17 +1250,17 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
 	const [passkeys, setPasskeys] = react.useState([]);
 	const [loading, setLoading] = react.useState(true);
-	const [registering, setRegistering] = react.useState(false);
+	const [busy, setBusy] = react.useState(null);
 	const [pendingName, setPendingName] = react.useState("");
-	const [needsConfirmation, setNeedsConfirmation] = react.useState(false);
+	const [pending, setPending] = react.useState(null);
 	const [password, setPassword] = react.useState("");
 	const [confirmationError, setConfirmationError] = react.useState("");
 	const operation = react.useRef(null);
 	const passwordId = react.useId();
 	react.useEffect(() => {
 		operation.current = null;
-		setRegistering(false);
-		setNeedsConfirmation(false);
+		setBusy(null);
+		setPending(null);
 		setPassword("");
 		setConfirmationError("");
 		setPendingName("");
@@ -1269,6 +1269,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 			operation.current = null;
 		};
 	}, [
+		endpoints.passkeyList,
 		endpoints.confirmPassword,
 		endpoints.passkeyConfirmOptions,
 		endpoints.passkeyConfirm,
@@ -1280,6 +1281,9 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 	const registerOptionsUrl = endpoints.passkeyRegisterOptions ?? "/api/passkeys/register/options";
 	const registerUrl = endpoints.passkeyRegister ?? "/api/passkeys/register";
 	const deleteUrl = endpoints.passkeyDelete ?? ((id) => `/api/passkeys/${id}`);
+	react.useEffect(() => {
+		if (pending?.kind === "remove" && pending.url !== deleteUrl(pending.passkey.id)) cancelConfirmation();
+	}, [pending, deleteUrl]);
 	const fetchPasskeys = react.useCallback(async () => {
 		try {
 			const res = await fetch(listUrl);
@@ -1293,16 +1297,14 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 	react.useEffect(() => {
 		fetchPasskeys();
 	}, [fetchPasskeys]);
-	async function registerPasskey$1(method) {
+	async function runAction(action, method) {
 		if (operation.current && !operation.current.signal.aborted) return;
 		const controller = new AbortController();
 		operation.current = controller;
-		const name = pendingName || getDefaultPasskeyName();
 		const submittedPassword = password;
 		setPassword("");
 		setConfirmationError("");
-		(0, react_dom.flushSync)(() => setPendingName(name));
-		setRegistering(true);
+		setBusy(action.kind);
 		try {
 			if (method === "password") await confirmPasswordForPasskey({
 				password: submittedPassword,
@@ -1314,6 +1316,13 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 				signal: controller.signal
 			});
 			throwIfAborted(controller.signal);
+			if (action.kind === "remove") {
+				setPending(null);
+				await deletePasskey(action, controller.signal, !method);
+				return;
+			}
+			const name = pendingName || getDefaultPasskeyName();
+			(0, react_dom.flushSync)(() => setPendingName(name));
 			await registerPasskey({
 				endpoints: {
 					...endpoints,
@@ -1324,14 +1333,14 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 				signal: controller.signal
 			});
 			throwIfAborted(controller.signal);
-			setNeedsConfirmation(false);
+			setPending(null);
 			setPendingName("");
 			onSuccess?.("Passkey registered successfully.");
 			await fetchPasskeys();
 		} catch (caughtError) {
 			if (!controller.signal.aborted && !isAbortError(caughtError)) {
 				if (caughtError instanceof PasswordConfirmationRequiredError) {
-					setNeedsConfirmation(true);
+					setPending(action);
 					if (method) setConfirmationError("Confirmation is still required. Try again or sign in again.");
 				} else {
 					const message = caughtError instanceof Error ? caughtError.message : "Passkey registration failed";
@@ -1342,29 +1351,40 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 		} finally {
 			if (operation.current === controller) {
 				operation.current = null;
-				if (!controller.signal.aborted) setRegistering(false);
+				if (!controller.signal.aborted) setBusy(null);
 			}
 		}
 	}
 	function cancelConfirmation() {
 		operation.current?.abort();
 		operation.current = null;
-		setRegistering(false);
+		setBusy(null);
 		setPassword("");
 		setConfirmationError("");
-		setNeedsConfirmation(false);
+		setPending(null);
 	}
-	async function deletePasskey(id) {
+	async function deletePasskey(action, signal, allowConfirmation) {
 		try {
-			if (!(await fetch(deleteUrl(id), {
+			const res = await fetch(action.url, {
 				method: "DELETE",
-				headers: { "X-CSRF-TOKEN": getCsrfToken(endpoints.csrfToken) }
-			})).ok) throw new Error("Delete failed");
-			setPasskeys((current) => current.filter((passkey) => passkey.id !== id));
-			onSuccess?.("Passkey removed.");
+				headers: {
+					Accept: "application/json",
+					"X-CSRF-TOKEN": getCsrfToken(endpoints.csrfToken)
+				},
+				signal
+			});
+			if (allowConfirmation && res.status === 423 && (await res.json())?.error === "password_confirmation_required") {
+				if (!signal.aborted) setPending(action);
+				return;
+			}
+			if (!res.ok) throw new Error("Delete failed");
 		} catch {
-			onError?.("passkeys", "Failed to delete passkey");
+			if (!signal.aborted) onError?.("passkeys", "Failed to delete passkey");
+			return;
 		}
+		throwIfAborted(signal);
+		setPasskeys((current) => current.filter((item) => item.id !== action.passkey.id));
+		onSuccess?.("Passkey removed.");
 	}
 	const isWebAuthnSupported = typeof window !== "undefined" && !!window.PublicKeyCredential;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardHeader, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardTitle, {
@@ -1398,7 +1418,12 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 						variant: "ghost",
 						size: "icon",
 						"aria-label": "Delete passkey",
-						onClick: () => void deletePasskey(passkey.id),
+						disabled: !!busy || !!pending,
+						onClick: () => void runAction({
+							kind: "remove",
+							passkey,
+							url: deleteUrl(passkey.id)
+						}),
 						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Trash2, {})
 					})]
 				}, passkey.id))
@@ -1420,17 +1445,21 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 					type: "button",
 					className: "self-end",
 					variant: "outline",
-					disabled: registering || needsConfirmation,
-					onClick: () => void registerPasskey$1(),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Plus, {}), registering ? "Registering..." : "Add Passkey"]
+					disabled: !!busy || !!pending,
+					onClick: () => void runAction({ kind: "register" }),
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Plus, {}), busy === "register" ? "Registering..." : "Add Passkey"]
 				})]
 			}) : null,
-			needsConfirmation ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+			pending ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "group",
 				"aria-label": "Confirm your identity",
 				className: "space-y-3",
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: "Confirm your identity to add a passkey. Use your password or an existing passkey." }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
+						"Confirm your identity to ",
+						pending.kind === "remove" ? `remove “${pending.passkey.name}”` : "add a passkey",
+						". Use your password or an existing passkey."
+					] }),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "space-y-1",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Label, {
@@ -1441,7 +1470,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 							type: "password",
 							autoComplete: "current-password",
 							value: password,
-							disabled: registering,
+							disabled: !!busy,
 							onChange: (event) => setPassword(event.target.value)
 						})]
 					}),
@@ -1454,15 +1483,15 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 								type: "button",
-								disabled: registering || password.length === 0,
-								onClick: () => void registerPasskey$1("password"),
+								disabled: !!busy || password.length === 0,
+								onClick: () => void runAction(pending, "password"),
 								children: "Confirm password and continue"
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 								type: "button",
 								variant: "outline",
-								disabled: registering,
-								onClick: () => void registerPasskey$1("passkey"),
+								disabled: !!busy,
+								onClick: () => void runAction(pending, "passkey"),
 								children: "Use existing passkey"
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
