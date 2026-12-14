@@ -5,8 +5,13 @@ and on the GitHub releases page.
 
 ## Unreleased
 
+## 0.9.0
+
 - Added `useListSelection`, a headless multi-select hook with Shift-range, Cmd/Ctrl-toggle and
   full keyboard selection over an ARIA listbox, and the pure `listSelectionReducer` behind it.
+
+## 0.8.1
+
 - App switcher tiles now support local artwork with color-matched window glyphs
   for missing icons and a fourth column on larger screens.
 
