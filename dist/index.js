@@ -3531,8 +3531,13 @@ function selectionRange(keys, from, to) {
 function orderedSelection(keys, selected) {
 	return keys.filter((key) => selected.has(key));
 }
-function withRange(state, keys, key, additive) {
-	const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : key;
+/**
+* Select from the anchor to `key`. With no anchor, a click starts at `key` itself; a keyboard
+* move (`fromFocus`) starts at the row the focus is leaving, so that row is part of the range.
+*/
+function withRange(state, keys, key, additive, fromFocus = false) {
+	const origin = fromFocus && state.focused !== null && keys.includes(state.focused) ? state.focused : key;
+	const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : origin;
 	const range = selectionRange(keys, anchor, key);
 	return {
 		selected: new Set(additive ? [...state.selected, ...range] : range),
@@ -3567,7 +3572,7 @@ function listSelectionReducer(state, action, keys) {
 			};
 		case "move":
 			if (!keys.includes(action.key)) return state;
-			if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle));
+			if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle), true);
 			if (action.toggle) return {
 				...state,
 				focused: action.key

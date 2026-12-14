@@ -63,8 +63,13 @@ export function orderedSelection(keys: readonly string[], selected: ReadonlySet<
   return keys.filter((key) => selected.has(key));
 }
 
-function withRange(state: ListSelectionState, keys: readonly string[], key: string, additive: boolean): ListSelectionState {
-  const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : key;
+/**
+ * Select from the anchor to `key`. With no anchor, a click starts at `key` itself; a keyboard
+ * move (`fromFocus`) starts at the row the focus is leaving, so that row is part of the range.
+ */
+function withRange(state: ListSelectionState, keys: readonly string[], key: string, additive: boolean, fromFocus = false): ListSelectionState {
+  const origin = fromFocus && state.focused !== null && keys.includes(state.focused) ? state.focused : key;
+  const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : origin;
   const range = selectionRange(keys, anchor, key);
   const selected = new Set(additive ? [...state.selected, ...range] : range);
   return { selected, anchor, focused: key };
@@ -95,7 +100,7 @@ export function listSelectionReducer(
 
     case 'move':
       if (!keys.includes(action.key)) return state;
-      if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle));
+      if (action.shift) return withRange(state, keys, action.key, Boolean(action.toggle), true);
       // Cmd/Ctrl+arrow moves the focus only, so Space can then toggle a distant item.
       if (action.toggle) return { ...state, focused: action.key };
       return { selected: new Set([action.key]), anchor: action.key, focused: action.key };

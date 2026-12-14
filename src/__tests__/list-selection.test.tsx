@@ -80,6 +80,15 @@ describe('listSelectionReducer', () => {
     expect(selected(state)).toEqual(['b', 'c', 'd', 'e']);
   });
 
+  it('starts a Shift+arrow range at the row the focus leaves when nothing anchors it', () => {
+    const focusedOnly: ListSelectionState = { selected: new Set(), anchor: null, focused: 'a' };
+    const once = listSelectionReducer(focusedOnly, { type: 'move', key: 'b', shift: true }, keys);
+    expect(selected(once)).toEqual(['a', 'b']);
+    expect(selected(listSelectionReducer(once, { type: 'move', key: 'c', shift: true }, keys))).toEqual(['a', 'b', 'c']);
+    // An unanchored Shift-click still selects just the row clicked.
+    expect(selected(listSelectionReducer(focusedOnly, { type: 'click', key: 'c', shift: true }, keys))).toEqual(['c']);
+  });
+
   it('selects the range to the focused item with Shift+Space', () => {
     const state = run([
       { type: 'click', key: 'a' },
