@@ -18,7 +18,7 @@ const assertion = { id: 'owned-passkey', rawId: bytes, type: 'public-key', respo
 const attestation = { id: 'new-passkey', rawId: bytes, type: 'public-key', response: { clientDataJSON: bytes, attestationObject: bytes } } as unknown as PublicKeyCredential;
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 
-function setup({ ready = false, passwordStatus = 200, alwaysLocked = false, lockAtVerify = false, prefix = '' } = {}) {
+function setup({ ready = false, passwordStatus = 200, alwaysLocked = false, lockAtVerify = false, prefix = '', removal = false } = {}) {
   let confirmed = ready;
   let verification = 0;
   const get = vi.fn(async (_options: CredentialRequestOptions) => assertion);
@@ -32,7 +32,14 @@ function setup({ ready = false, passwordStatus = 200, alwaysLocked = false, lock
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input); requests.push({ url, init });
-    if (url === `${prefix}/api/passkeys`) return json([]);
+    if (url === `${prefix}/api/passkeys`) return json(removal ? [
+      { id: 11, name: 'Keep me', created_at: '2026-01-01' },
+      { id: 22, name: 'Old key', created_at: '2026-01-01' },
+    ] : []);
+    if (url === `${prefix}/api/passkeys/22` && init?.method === 'DELETE') {
+      if (!confirmed || alwaysLocked) return json({ error: 'password_confirmation_required' }, 423);
+      return new Response(null, { status: 204 });
+    }
     if (url === `${prefix}/api/auth/confirm-password`) {
       if (passwordStatus !== 200) return json({ message: 'Password confirmation failed.' }, passwordStatus);
       confirmed = true; return json({ success: true });
@@ -54,12 +61,13 @@ function setup({ ready = false, passwordStatus = 200, alwaysLocked = false, lock
   const endpoints: AuthEndpointConfig = {
     csrfToken: 'synthetic-csrf', passkeyList: `${prefix}/api/passkeys`,
     passkeyRegisterOptions: `${prefix}/api/passkeys/register/options`, passkeyRegister: `${prefix}/api/passkeys/register`,
+    passkeyDelete: (id) => `${prefix}/api/passkeys/${id}`,
     confirmPassword: `${prefix}/api/auth/confirm-password`, passkeyConfirmOptions: `${prefix}/api/passkeys/confirm/options`, passkeyConfirm: `${prefix}/api/passkeys/confirm`,
   };
   const success = vi.fn(); const error = vi.fn();
   async function page() {
     const view = render(<PasskeySection components={components} endpoints={endpoints} onSuccess={success} onError={error} />);
-    await screen.findByText('No passkeys registered yet.');
+    await screen.findByText(removal ? 'Old key' : 'No passkeys registered yet.');
     return view;
   }
   async function prompt() {
@@ -177,5 +185,92 @@ describe('passkey enrollment confirmation', () => {
     const fixture = setup(); fixture.fetchMock.mockResolvedValueOnce(json({ error: 'password_confirmation_required' }, 429));
     await expect(registerPasskey()).rejects.not.toBeInstanceOf(PasswordConfirmationRequiredError);
     expect(fixture.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('passkey removal confirmation', () => {
+  async function remove(options: Parameters<typeof setup>[0] = {}) {
+    const fixture = setup({ prefix: '/identity', removal: true, ...options });
+    const view = await fixture.page();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete passkey' })[1]);
+    return { ...fixture, view, deletes: () => fixture.requests.filter(({ init }) => init?.method === 'DELETE') };
+  }
+
+  it.each(['password', 'passkey'])('confirms with a %s and retries the same removal once', async (method) => {
+    const fixture = await remove();
+    await screen.findByText(/remove “Old key”/);
+    expect(fixture.deletes()).toHaveLength(1);
+    expect(fixture.error).not.toHaveBeenCalled();
+    if (method === 'password') {
+      fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'synthetic-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm password and continue' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Use existing passkey' }));
+    }
+    await waitFor(() => expect(fixture.success).toHaveBeenCalledWith('Passkey removed.'));
+    expect(fixture.deletes()).toHaveLength(2);
+    for (const { url, init } of fixture.deletes()) {
+      expect(url).toBe('/identity/api/passkeys/22');
+      expect(init?.headers).toMatchObject({ Accept: 'application/json', 'X-CSRF-TOKEN': 'synthetic-csrf' });
+      expect(init?.body).toBeUndefined();
+    }
+    expect(fixture.create).not.toHaveBeenCalled();
+    expect(screen.queryByText('Old key')).toBeNull();
+    expect(screen.getByText('Keep me')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
+  });
+
+  it('cancels pending confirmation without removing or retrying', async () => {
+    const fixture = await remove();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(fixture.deletes()).toHaveLength(1);
+    expect(fixture.requests.some(({ url }) => url.includes('confirm'))).toBe(false);
+    expect(fixture.success).not.toHaveBeenCalled();
+    expect(fixture.error).not.toHaveBeenCalled();
+    expect(screen.getByText('Old key')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Add Passkey' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('removes immediately when confirmation is fresh', async () => {
+    const fixture = await remove({ ready: true });
+    await waitFor(() => expect(fixture.success).toHaveBeenCalledWith('Passkey removed.'));
+    expect(fixture.deletes()).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
+  });
+
+  it('does not retry removal after a failed confirmation', async () => {
+    const fixture = await remove({ passwordStatus: 422 });
+    fireEvent.change(await screen.findByLabelText('Current password'), { target: { value: 'synthetic-wrong-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm password and continue' }));
+    await screen.findByRole('alert');
+    expect(fixture.deletes()).toHaveLength(1);
+    expect(screen.getByText('Old key')).toBeTruthy();
+  });
+
+  it('cancels confirmation if the removal destination changes', async () => {
+    const fixture = await remove();
+    await screen.findByRole('group', { name: 'Confirm your identity' });
+    fixture.view.rerender(<PasskeySection components={components} endpoints={{ ...fixture.endpoints, passkeyDelete: (id) => `/next/passkeys/${id}` }} />);
+    expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
+    expect(fixture.deletes()).toHaveLength(1);
+  });
+
+  it('stops after a second 423', async () => {
+    const fixture = await remove({ alwaysLocked: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Use existing passkey' }));
+    await waitFor(() => expect(fixture.error).toHaveBeenCalledWith('passkeys', 'Failed to delete passkey'));
+    expect(fixture.deletes()).toHaveLength(2);
+    expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
+    expect(screen.getByText('Old key')).toBeTruthy();
+  });
+
+  it('keeps other removal failures generic', async () => {
+    const fixture = setup({ removal: true });
+    await fixture.page();
+    fixture.fetchMock.mockResolvedValueOnce(json({ error: 'unrelated' }, 423));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete passkey' })[1]);
+    await waitFor(() => expect(fixture.error).toHaveBeenCalledWith('passkeys', 'Failed to delete passkey'));
+    expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
+    expect(screen.getByText('Old key')).toBeTruthy();
   });
 });

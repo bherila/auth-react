@@ -598,6 +598,11 @@ Passkey components default to the Laravel package routes:
 - `POST /api/passkeys/auth/options`
 - `POST /api/passkeys/auth`
 
+When auth-laravel returns HTTP 423 with `password_confirmation_required` on removal,
+`PasskeySection` prompts for a password or an existing passkey using the enrollment
+confirmation endpoints. Successful confirmation retries removal of the selected key
+once. Cancelling leaves the key in place.
+
 ## Development toolchain
 
 Use pnpm 12.29.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
