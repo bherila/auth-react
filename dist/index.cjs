@@ -3708,12 +3708,16 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 		});
 	}, [signature, dispatch]);
 	react.useEffect(() => {
-		if (!focusPending.current) return;
+		const pending = focusPending.current;
 		focusPending.current = false;
 		if (state.focused === null) return;
 		const element = elements.current.get(state.focused);
-		element?.focus();
-		element?.scrollIntoView?.({ block: "nearest" });
+		if (!element) return;
+		const active = typeof document === "undefined" ? null : document.activeElement;
+		const inList = active !== element && [...elements.current.values()].includes(active);
+		if (!pending && !inList) return;
+		element.focus();
+		element.scrollIntoView?.({ block: "nearest" });
 	}, [state.focused]);
 	const selectedKeys = orderedSelection(keys, state.selected);
 	const tabStop = state.focused ?? selectedKeys[0] ?? keys[0] ?? null;

@@ -11,7 +11,7 @@ import {
   type ListSelectionAction,
   type ListSelectionState,
 } from '../list-selection';
-import { useListSelection, type UseListSelectionOptions } from '../use-list-selection';
+import { useListSelection, type UseListSelectionOptions, type UseListSelectionResult } from '../use-list-selection';
 
 const keys = ['a', 'b', 'c', 'd', 'e'];
 
@@ -133,9 +133,10 @@ describe('listSelectionReducer', () => {
   });
 });
 
-function List(props: Partial<UseListSelectionOptions> & { items?: string[]; onChange?: (keys: string[]) => void }) {
-  const { items = keys, onChange, ...options } = props;
+function List(props: Partial<UseListSelectionOptions> & { items?: string[]; onChange?: (keys: string[]) => void; expose?: (selection: UseListSelectionResult) => void }) {
+  const { items = keys, onChange, expose, ...options } = props;
   const selection = useListSelection({ keys: items, onSelectionChange: onChange, ...options });
+  expose?.(selection);
   return (
     <>
       <ul {...selection.getListProps({ 'aria-label': 'Letters' })}>
@@ -253,6 +254,22 @@ describe('useListSelection', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Edit b' }), { key: 'ArrowDown' });
     fireEvent.keyDown(screen.getByRole('button', { name: 'Edit b' }), { key: ' ' });
     expect(output()).toBe('');
+  });
+
+  it('moves the DOM focus with a programmatic selection while a row has it', () => {
+    let current: UseListSelectionResult | null = null;
+    render(<List expose={(selection) => { current = selection; }} />);
+    fireEvent.click(option('A'));
+    act(() => current?.setSelection(['b']));
+    expect(document.activeElement).toBe(option('B'));
+    fireEvent.keyDown(option('B'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(option('C'));
+
+    // Focus held outside the list is left there.
+    const elsewhere = screen.getByRole('button', { name: 'Pick E' });
+    elsewhere.focus();
+    act(() => current?.setSelection(['a']));
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('sets the selection programmatically and moves the tab stop to it', () => {

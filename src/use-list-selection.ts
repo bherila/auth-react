@@ -113,12 +113,18 @@ export function useListSelection({
     dispatch({ type: 'prune', previous });
   }, [signature, dispatch]);
   React.useEffect(() => {
-    if (!focusPending.current) return;
+    const pending = focusPending.current;
     focusPending.current = false;
     if (state.focused === null) return;
     const element = elements.current.get(state.focused);
-    element?.focus();
-    element?.scrollIntoView?.({ block: 'nearest' });
+    if (!element) return;
+    // A keyboard move, or any change of the focused row (setSelection included) while another
+    // row of this list holds the DOM focus. Focus held outside the list is never taken.
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    const inList = active !== element && [...elements.current.values()].includes(active as HTMLElement);
+    if (!pending && !inList) return;
+    element.focus();
+    element.scrollIntoView?.({ block: 'nearest' });
   }, [state.focused]);
 
   const selectedKeys = orderedSelection(keys, state.selected);
