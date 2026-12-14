@@ -27,9 +27,27 @@ export type ListSelectionAction =
   | { type: 'selectAll' }
   | { type: 'clear' }
   | { type: 'set'; keys: Iterable<string>; focus?: string | null }
-  | { type: 'prune' };
+  /**
+   * Drop keys that left the list. With `previous`, the list before the change, a focused item that
+   * left passes the focus to its nearest surviving neighbour, the next one first.
+   */
+  | { type: 'prune'; previous?: readonly string[] };
 
 export const emptyListSelection: ListSelectionState = { selected: new Set(), anchor: null, focused: null };
+
+/** The key nearest `gone` in `previous` that is still in `keys`, looking after it first. */
+function survivor(previous: readonly string[], gone: string, keys: readonly string[]): string | null {
+  const index = previous.indexOf(gone);
+  if (index < 0) return null;
+  const remaining = new Set(keys);
+  for (let next = index + 1; next < previous.length; next++) {
+    if (remaining.has(previous[next])) return previous[next];
+  }
+  for (let next = index - 1; next >= 0; next--) {
+    if (remaining.has(previous[next])) return previous[next];
+  }
+  return null;
+}
 
 /** The keys between `from` and `to` inclusive, in list order. */
 export function selectionRange(keys: readonly string[], from: string | null, to: string): string[] {
@@ -103,7 +121,7 @@ export function listSelectionReducer(
     case 'prune': {
       const stale = [...state.selected].some((key) => !keys.includes(key));
       const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : null;
-      const focused = state.focused !== null && keys.includes(state.focused) ? state.focused : null;
+      const focused = state.focused === null || keys.includes(state.focused) ? state.focused : survivor(action.previous ?? [], state.focused, keys);
       if (!stale && anchor === state.anchor && focused === state.focused) return state;
       return { selected: stale ? new Set(orderedSelection(keys, state.selected)) : state.selected, anchor, focused };
     }

@@ -815,8 +815,14 @@ export type ListSelectionAction = ({
   type: 'set';
   keys: Iterable<string>;
   focus?: string | null;
-} | {
+} |
+/**
+ * Drop keys that left the list. With `previous`, the list before the change, a focused item that
+ * left passes the focus to its nearest surviving neighbour, the next one first.
+ */
+{
   type: 'prune';
+  previous?: readonly string[];
 };
 export declare const emptyListSelection: ListSelectionState;
 /** The keys between `from` and `to` inclusive, in list order. */

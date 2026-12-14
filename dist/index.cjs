@@ -3535,6 +3535,15 @@ const emptyListSelection = {
 	anchor: null,
 	focused: null
 };
+/** The key nearest `gone` in `previous` that is still in `keys`, looking after it first. */
+function survivor(previous, gone, keys) {
+	const index = previous.indexOf(gone);
+	if (index < 0) return null;
+	const remaining = new Set(keys);
+	for (let next = index + 1; next < previous.length; next++) if (remaining.has(previous[next])) return previous[next];
+	for (let next = index - 1; next >= 0; next--) if (remaining.has(previous[next])) return previous[next];
+	return null;
+}
 /** The keys between `from` and `to` inclusive, in list order. */
 function selectionRange(keys, from, to) {
 	const end = keys.indexOf(to);
@@ -3618,7 +3627,7 @@ function listSelectionReducer(state, action, keys) {
 		case "prune": {
 			const stale = [...state.selected].some((key) => !keys.includes(key));
 			const anchor = state.anchor !== null && keys.includes(state.anchor) ? state.anchor : null;
-			const focused = state.focused !== null && keys.includes(state.focused) ? state.focused : null;
+			const focused = state.focused === null || keys.includes(state.focused) ? state.focused : survivor(action.previous ?? [], state.focused, keys);
 			if (!stale && anchor === state.anchor && focused === state.focused) return state;
 			return {
 				selected: stale ? new Set(orderedSelection(keys, state.selected)) : state.selected,
@@ -3655,11 +3664,15 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 		type: "set",
 		keys: defaultSelectedKeys
 	}, keys) : emptyListSelection);
+	const stateRef = react.useRef(state);
+	stateRef.current = state;
 	const dispatch = react.useCallback((action) => {
-		setState((previous) => listSelectionReducer(previous, action, keysRef.current));
+		const settled = action.type === "set" ? {
+			...action,
+			keys: [...action.keys]
+		} : action;
+		setState((previous) => listSelectionReducer(previous, settled, keysRef.current));
 	}, []);
-	const signature = keys.join("\0");
-	react.useEffect(() => dispatch({ type: "prune" }), [signature, dispatch]);
 	const callbacks = react.useRef({
 		onSelectionChange,
 		onAction,
@@ -3679,17 +3692,31 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 	const elements = react.useRef(/* @__PURE__ */ new Map());
 	const refs = react.useRef(/* @__PURE__ */ new Map());
 	const focusPending = react.useRef(false);
+	const previousKeys = react.useRef(keys);
+	const signature = keys.join("\0");
 	react.useEffect(() => {
-		if (!focusPending.current || state.focused === null) return;
+		const previous = previousKeys.current;
+		previousKeys.current = keysRef.current;
+		const focused = stateRef.current.focused;
+		if (focused !== null && !keysRef.current.includes(focused)) {
+			const active = typeof document === "undefined" ? void 0 : document.activeElement;
+			if (active === null || active === document.body) focusPending.current = true;
+		}
+		dispatch({
+			type: "prune",
+			previous
+		});
+	}, [signature, dispatch]);
+	react.useEffect(() => {
+		if (!focusPending.current) return;
 		focusPending.current = false;
+		if (state.focused === null) return;
 		const element = elements.current.get(state.focused);
 		element?.focus();
 		element?.scrollIntoView?.({ block: "nearest" });
 	}, [state.focused]);
 	const selectedKeys = orderedSelection(keys, state.selected);
 	const tabStop = state.focused ?? selectedKeys[0] ?? keys[0] ?? null;
-	const stateRef = react.useRef(state);
-	stateRef.current = state;
 	const onListKeyDown = react.useCallback((event) => {
 		const list = keysRef.current;
 		const current = [...elements.current].find(([, element]) => element === event.target)?.[0];
@@ -3773,7 +3800,15 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 			"data-selected": selected ? "" : void 0,
 			onMouseDown: (event) => {
 				props.onMouseDown?.(event);
-				if (event.shiftKey && !event.defaultPrevented) event.preventDefault();
+				if (event.shiftKey && !event.defaultPrevented && !fromControl(event)) event.preventDefault();
+			},
+			onFocus: (event) => {
+				props.onFocus?.(event);
+				if (event.target === event.currentTarget && stateRef.current.focused !== key) dispatch({
+					type: "move",
+					key,
+					toggle: true
+				});
 			},
 			onClick: (event) => {
 				props.onClick?.(event);

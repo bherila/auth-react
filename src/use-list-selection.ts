@@ -76,12 +76,13 @@ export function useListSelection({
   const [state, setState] = React.useState<ListSelectionState>(() =>
     defaultSelectedKeys ? listSelectionReducer(emptyListSelection, { type: 'set', keys: defaultSelectedKeys }, keys) : emptyListSelection,
   );
+  const stateRef = React.useRef(state);
+  stateRef.current = state;
   const dispatch = React.useCallback((action: ListSelectionAction) => {
-    setState((previous) => listSelectionReducer(previous, action, keysRef.current));
+    // A generator or iterator is read once: copy it so React may replay the update.
+    const settled = action.type === 'set' ? { ...action, keys: [...action.keys] } : action;
+    setState((previous) => listSelectionReducer(previous, settled, keysRef.current));
   }, []);
-
-  const signature = keys.join('\u0000');
-  React.useEffect(() => dispatch({ type: 'prune' }), [signature, dispatch]);
 
   const callbacks = React.useRef({ onSelectionChange, onAction, onDelete });
   callbacks.current = { onSelectionChange, onAction, onDelete };
@@ -97,9 +98,24 @@ export function useListSelection({
   const elements = React.useRef(new Map<string, HTMLElement>());
   const refs = React.useRef(new Map<string, (element: HTMLElement | null) => void>());
   const focusPending = React.useRef(false);
+  // When the focused row leaves the list and takes the DOM focus with it, the focus passes to a
+  // surviving neighbour so the keyboard keeps working. Focus held elsewhere is left alone.
+  const previousKeys = React.useRef(keys);
+  const signature = keys.join('\u0000');
   React.useEffect(() => {
-    if (!focusPending.current || state.focused === null) return;
+    const previous = previousKeys.current;
+    previousKeys.current = keysRef.current;
+    const focused = stateRef.current.focused;
+    if (focused !== null && !keysRef.current.includes(focused)) {
+      const active = typeof document === 'undefined' ? undefined : document.activeElement;
+      if (active === null || active === document.body) focusPending.current = true;
+    }
+    dispatch({ type: 'prune', previous });
+  }, [signature, dispatch]);
+  React.useEffect(() => {
+    if (!focusPending.current) return;
     focusPending.current = false;
+    if (state.focused === null) return;
     const element = elements.current.get(state.focused);
     element?.focus();
     element?.scrollIntoView?.({ block: 'nearest' });
@@ -107,9 +123,6 @@ export function useListSelection({
 
   const selectedKeys = orderedSelection(keys, state.selected);
   const tabStop = state.focused ?? selectedKeys[0] ?? keys[0] ?? null;
-
-  const stateRef = React.useRef(state);
-  stateRef.current = state;
 
   const onListKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLElement>) => {
     const list = keysRef.current;
@@ -194,7 +207,12 @@ export function useListSelection({
       onMouseDown: (event) => {
         props.onMouseDown?.(event);
         // Keeps Shift-click from also selecting the text between the two rows.
-        if (event.shiftKey && !event.defaultPrevented) event.preventDefault();
+        if (event.shiftKey && !event.defaultPrevented && !fromControl(event)) event.preventDefault();
+      },
+      onFocus: (event) => {
+        props.onFocus?.(event);
+        // Tabbing in or clicking keeps the tab stop on the row that has the DOM focus.
+        if (event.target === event.currentTarget && stateRef.current.focused !== key) dispatch({ type: 'move', key, toggle: true });
       },
       onClick: (event) => {
         props.onClick?.(event);

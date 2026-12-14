@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,6 +118,14 @@ describe('listSelectionReducer', () => {
     expect(listSelectionReducer(pruned, { type: 'prune' }, ['a', 'c', 'd', 'e'])).toBe(pruned);
   });
 
+  it('passes the focus of a pruned item to its nearest survivor, the next one first', () => {
+    const state = run([{ type: 'click', key: 'c' }]);
+    expect(listSelectionReducer(state, { type: 'prune', previous: keys }, ['a', 'b', 'e']).focused).toBe('e');
+    expect(listSelectionReducer(state, { type: 'prune', previous: keys }, ['a', 'b']).focused).toBe('b');
+    expect(listSelectionReducer(state, { type: 'prune', previous: keys }, []).focused).toBeNull();
+    expect(listSelectionReducer(state, { type: 'prune' }, ['a', 'b']).focused).toBeNull();
+  });
+
   it('computes ranges in list order', () => {
     expect(selectionRange(keys, 'd', 'b')).toEqual(['b', 'c', 'd']);
     expect(selectionRange(keys, null, 'b')).toEqual(['b']);
@@ -140,6 +148,7 @@ function List(props: Partial<UseListSelectionOptions> & { items?: string[]; onCh
       </ul>
       <output>{selection.selectedKeys.join(',')}</output>
       <button type="button" onClick={() => selection.setSelection(['e'])}>Pick E</button>
+      <button type="button" onClick={() => selection.setSelection((function* pick() { yield 'c'; yield 'd'; })())}>Pick from a generator</button>
     </>
   );
 }
@@ -180,6 +189,11 @@ describe('useListSelection', () => {
     render(<List />);
     expect(fireEvent.mouseDown(option('B'), { shiftKey: true })).toBe(false);
     expect(fireEvent.mouseDown(option('B'))).toBe(true);
+  });
+
+  it('leaves Shift-mousedown on a control inside a row to the control', () => {
+    render(<List />);
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Edit b' }), { shiftKey: true })).toBe(true);
   });
 
   it('leaves clicks on controls inside a row to the control', () => {
@@ -246,6 +260,39 @@ describe('useListSelection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pick E' }));
     expect(output()).toBe('e');
     expect(option('E').tabIndex).toBe(0);
+  });
+
+  it('takes the selection from a generator under Strict Mode', () => {
+    render(<React.StrictMode><List /></React.StrictMode>);
+    fireEvent.click(screen.getByRole('button', { name: 'Pick from a generator' }));
+    expect(output()).toBe('c,d');
+  });
+
+  it('moves the focus to a surviving neighbour when the focused row is removed', () => {
+    const { rerender } = render(<List />);
+    fireEvent.click(option('C'));
+    expect(document.activeElement).toBe(option('C'));
+    rerender(<List items={['a', 'b', 'd', 'e']} />);
+    expect(document.activeElement).toBe(option('D'));
+    expect(option('D').tabIndex).toBe(0);
+    fireEvent.keyDown(option('D'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(option('E'));
+  });
+
+  it('leaves the focus alone when it is outside the list as the focused row goes', () => {
+    const { rerender } = render(<List />);
+    fireEvent.click(option('C'));
+    const elsewhere = screen.getByRole('button', { name: 'Pick E' });
+    elsewhere.focus();
+    rerender(<List items={['a', 'b', 'd', 'e']} />);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('keeps the tab stop on a row focused by tabbing in', () => {
+    render(<List defaultSelectedKeys={['b']} />);
+    act(() => option('D').focus());
+    expect(option('D').tabIndex).toBe(0);
+    expect(output()).toBe('b');
   });
 
   it('starts from defaultSelectedKeys and drops keys that leave the list', () => {
