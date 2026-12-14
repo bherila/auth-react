@@ -456,8 +456,9 @@ endpoint. The endpoint exists only when the app sets `bherila-auth.audit.routes_
 - Query: `per_page` (1–100, default 20) and `page`.
 - Response: Laravel's paginator (`current_page`, `last_page`, `per_page`, `total`, `next_page_url`,
   ..., `data`), newest first. Each row is an `AuthAuditLogEntry`: `id`, `event`, `auth_method`
-  (`password`, `passkey`, `two_factor` or `null`), `succeeded`, `reason`, `ip_address` (text),
-  `user_agent`, `is_suspicious`, `metadata`, `created_at`, and the other audit columns.
+  (`password`, `passkey`, `two_factor`, `oauth` and others the server records, or `null`),
+  `succeeded`, `reason`, `ip_address` (text), `user_agent`, `is_suspicious`, `metadata`,
+  `created_at`, and the other audit columns.
 
 ```tsx
 import { SignInHistory } from 'bwh-auth';
@@ -599,13 +600,13 @@ Passkey components default to the Laravel package routes:
 
 ## Development toolchain
 
-Use pnpm 12.23.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
+Use pnpm 12.29.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
 ranges match the build/test dependencies; CI covers both minimum versions and
 Node 26. Run focused checks locally and use CI for the full tests, typecheck,
 build and packed-consumer matrix.
 
 Typechecking and declaration generation use the native TypeScript 7.0.2 compiler.
-The build uses exact tsdown 0.23.7 with rolldown-plugin-dts pinned to 0.30.2,
+The build uses exact tsdown 0.23.8 with rolldown-plugin-dts pinned to 0.30.2,
 whose `tsgo` backend supports the TS7.0 CLI. That fallback is deprecated upstream;
 requalify the build and packed-consumer matrix before changing either pin or
 moving to the TS7.1 API backend. No classic TypeScript compiler or ESLint engine
