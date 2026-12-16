@@ -3,6 +3,10 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
+## 0.9.2
+
+- Refresh the build and test dependencies. The public component API and peer requirements are unchanged.
+
 ## 0.9.1
 
 - `PasskeySection` now prompts for a password or existing passkey when auth-laravel
