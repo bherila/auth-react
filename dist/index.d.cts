@@ -877,4 +877,21 @@ export interface UseListSelectionResult {
  * The list is one tab stop (roving tabindex), marked up as an ARIA multi-select listbox.
  */
 export declare function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onAction, onDelete }: UseListSelectionOptions): UseListSelectionResult;
+export interface InvitationMember {
+  id: string | number;
+  parent: string | number | null;
+  label: string;
+}
+/** Build a flat display order. Keep missing parents and malformed cycles visible without recursion. */
+export declare function invitationRows<T extends InvitationMember>(members: readonly T[]): {
+  member: T;
+  depth: number;
+  direct: number;
+  descendants: number;
+}[];
+/** Pass only members visible to this viewer. No remote requests or inline styles. */
+export declare function InvitationTree<T extends InvitationMember>({ members, details }: {
+  members: readonly T[];
+  details?: (member: T) => React.ReactNode;
+}): React.JSX.Element;
 export {};
