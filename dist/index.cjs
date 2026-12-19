@@ -3877,11 +3877,110 @@ function useListSelection({ keys, defaultSelectedKeys, onSelectionChange, onActi
 		getOptionProps
 	};
 }
+// src/invitation-tree.tsx
+/** Build a flat display order. Keep missing parents and malformed cycles visible without recursion. */
+function invitationRows(members) {
+	const people = new Map(members.map((person) => [person.id, person]));
+	if (people.size !== members.length) throw new Error("Duplicate invitation member");
+	const children = /* @__PURE__ */ new Map();
+	const roots = [];
+	for (const person of members) if (person.parent === null || !people.has(person.parent)) roots.push(person);
+	else {
+		const list = children.get(person.parent) ?? [];
+		list.push(person);
+		children.set(person.parent, list);
+	}
+	const rows = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const root of [...roots, ...members]) {
+		if (seen.has(root.id)) continue;
+		const stack = [{
+			member: root,
+			depth: 0
+		}];
+		while (stack.length) {
+			const { member, depth } = stack.pop();
+			if (seen.has(member.id)) continue;
+			seen.add(member.id);
+			const list = children.get(member.id) ?? [];
+			rows.push({
+				member,
+				depth,
+				direct: 0,
+				descendants: 0
+			});
+			for (let i = list.length - 1; i >= 0; i--) stack.push({
+				member: list[i],
+				depth: depth + 1
+			});
+		}
+	}
+	const path = [];
+	for (const row of rows) {
+		path[row.depth] = row;
+		if (row.depth) path[row.depth - 1].direct++;
+	}
+	const sizes = [];
+	for (let i = rows.length - 1; i >= 0; i--) {
+		const row = rows[i];
+		row.descendants = sizes[row.depth] ?? 0;
+		sizes[row.depth] = 0;
+		if (row.depth) sizes[row.depth - 1] = (sizes[row.depth - 1] ?? 0) + row.descendants + 1;
+	}
+	return rows;
+}
+/** Pass only members visible to this viewer. No remote requests or inline styles. */
+function InvitationTree({ members, details }) {
+	const rows = react.useMemo(() => invitationRows(members), [members]);
+	const [query, setQuery] = react.useState("");
+	const term = query.trim().toLowerCase();
+	const matches = term ? rows.filter(({ member }) => member.label.toLowerCase().includes(term)) : rows;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+		"aria-label": "Invitation tree",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", { children: ["Find a member ", /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+				type: "search",
+				value: query,
+				onChange: (e) => setQuery(e.target.value)
+			})] }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+				role: "status",
+				children: [
+					matches.length,
+					" of ",
+					rows.length,
+					" members"
+				]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", { children: matches.map(({ member, depth, direct, descendants }) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [
+				depth > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					"aria-hidden": "true",
+					children: ["　".repeat(Math.min(8, depth - 1)), "↳ "]
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
+					"Level ",
+					depth + 1,
+					" · "
+				] })] }),
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("bdi", { children: member.label }),
+				" ",
+				details?.(member),
+				direct > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("small", { children: [
+					" · ",
+					direct,
+					" invited directly · ",
+					descendants,
+					" total referrals"
+				] })
+			] }, typeof member.id + ":" + member.id)) })
+		]
+	});
+}
 exports.ApiCredentialsSection = ApiCredentialsSection;
 exports.AppSwitcher = AppSwitcher;
 exports.AuthBrowserHelp = AuthBrowserHelp;
 exports.ChangePasswordForm = ChangePasswordForm;
 exports.EmailCodeForm = EmailCodeForm;
+exports.InvitationTree = InvitationTree;
 exports.LoginForm = LoginForm;
 exports.PasskeyLoginButton = PasskeyLoginButton;
 exports.PasskeySection = PasskeySection;
@@ -3907,6 +4006,7 @@ exports.formatViewAsRemaining = formatViewAsRemaining;
 exports.getCsrfToken = getCsrfToken;
 exports.getDefaultPasskeyName = getDefaultPasskeyName;
 exports.inCatalogOrder = inCatalogOrder;
+exports.invitationRows = invitationRows;
 exports.isAbortError = isAbortError;
 exports.isConditionalMediationAvailable = isConditionalMediationAvailable;
 exports.listSelectionReducer = listSelectionReducer;

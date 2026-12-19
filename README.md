@@ -692,3 +692,11 @@ pnpm release major
 pnpm release --version=0.2.0
 pnpm release --dry-run
 ```
+
+### Invitation tree
+
+Pass `InvitationTree` a `members` array of `{ id, parent, label }` records scoped to the
+application and viewer. Use a null parent for a root. An optional `details` callback can show
+an allowance or other local metadata. Search filters the display and preserves referral counts.
+`invitationRows(members)` provides the same order and counts for custom views. Exclude private
+records before rendering. The component never fetches a directory or grants access.
