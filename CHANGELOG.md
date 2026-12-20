@@ -3,7 +3,7 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
-## Unreleased
+## 0.10.1
 
 - `ViewAsBanner` now reads "You're viewing as …". It says "Read-only: nothing you do here is
   saved or sent." when the payload's new `read_only` is true. The countdown also shows the
