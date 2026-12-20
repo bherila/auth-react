@@ -250,3 +250,12 @@ describe('ViewAsBanner', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 });
+
+it('accepts a complete pre-0.10.1 copy and its single-argument countdown', () => {
+  const copy: import('../view-as-banner').ViewAsBannerCopy = {
+    label: 'Support', title: () => 'Preview', viewedBy: (actor) => actor,
+    reason: (reason) => reason, endsIn: (remaining) => remaining,
+    ended: 'Ended', stopLabel: 'Stop', stoppingLabel: 'Stopping',
+  };
+  expect(copy.endsIn('1:00')).toBe('1:00');
+});
