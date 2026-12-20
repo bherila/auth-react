@@ -69,11 +69,11 @@ export interface ViewAsBannerCopy {
   /** The reason line; not shown for an empty reason. */
   reason: (reason: string) => string;
   /** Shown when the payload says writes are refused (`read_only`). */
-  readOnly: string;
+  readOnly?: string;
   /** The countdown and the deadline in the viewer's time, e.g. "Ends in 4:59 · 1:15 PM". */
-  endsIn: (remaining: string, at: string) => string;
+  endsIn: (remaining: string, at?: string) => string;
   /** Announced once to screen readers when the last two minutes begin. */
-  endingSoon: string;
+  endingSoon?: string;
   /** Shown, and announced once, when the deadline has passed. */
   ended: string;
   stopLabel: string;
@@ -86,7 +86,7 @@ const DEFAULT_COPY: ViewAsBannerCopy = {
   viewedBy: (actorName) => `Opened by ${actorName}`,
   reason: (reason) => `Reason: ${reason}`,
   readOnly: 'Read-only: nothing you do here is saved or sent.',
-  endsIn: (remaining, at) => `Ends in ${remaining} · ${at}`,
+  endsIn: (remaining, at) => at ? `Ends in ${remaining} · ${at}` : `Ends in ${remaining}`,
   endingSoon: 'Less than two minutes left.',
   ended: 'This view has ended. Your next page load returns you to the identity provider.',
   stopLabel: 'Stop viewing as',

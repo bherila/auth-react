@@ -3230,7 +3230,7 @@ const DEFAULT_COPY = {
 	viewedBy: (actorName) => `Opened by ${actorName}`,
 	reason: (reason) => `Reason: ${reason}`,
 	readOnly: "Read-only: nothing you do here is saved or sent.",
-	endsIn: (remaining, at) => `Ends in ${remaining} · ${at}`,
+	endsIn: (remaining, at) => at ? `Ends in ${remaining} · ${at}` : `Ends in ${remaining}`,
 	endingSoon: "Less than two minutes left.",
 	ended: "This view has ended. Your next page load returns you to the identity provider.",
 	stopLabel: "Stop viewing as",
