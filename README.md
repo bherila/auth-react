@@ -491,10 +491,13 @@ with the page (Inertia props, a JSON script tag) and validate it with `viewAsCon
   "user_name": "Synthetic Member",
   "reason": "Reproducing a reported display problem",
   "expires_at": "2026-12-05T12:15:00Z",
+  "read_only": true,
   "sign_out_url": "/logout",
   "sign_out_method": "POST"
 }
 ```
+
+`read_only` comes from auth-laravel's `impersonation.read_only`; older payloads omit it.
 
 ```tsx
 import { ViewAsBanner, viewAsContextFrom } from 'bwh-auth';
@@ -502,21 +505,30 @@ import { ViewAsBanner, viewAsContextFrom } from 'bwh-auth';
 <ViewAsBanner components={{ Button }} viewAs={viewAsContextFrom(props.viewAs)} />
 ```
 
-It renders nothing for `null`. Otherwise a region labelled "Viewing as another person" shows the person
-viewed as (`personName` when given, otherwise the payload's `user_name`; a generic heading when
-neither is set), who opened the view, the reason (omitted when empty), and a
-`role="timer"` countdown to `expires_at` that starts after mount, so server rendering and hydration
-match. Once the deadline passes it says so once (`role="status"`) and calls `onExpire()`; the server
-ends the session on the next request.
+It renders nothing for `null`. Otherwise a region labelled "Viewing as another person" shows:
+
+- "You're viewing as …", naming the person viewed as (`personName` when given, otherwise the
+  payload's `user_name`; a generic heading when neither is set);
+- "Read-only: nothing you do here is saved or sent." when the payload's `read_only` is `true`;
+- who opened the view, and the reason (omitted when empty);
+- a `role="timer"` countdown to `expires_at` with the deadline in the viewer's time ("Ends in 12:40 ·
+  1:15 PM"). It starts after mount, so server rendering and hydration match.
+
+In the last two minutes, and after the deadline, the region carries `data-ending-soon` for the
+application to style (red, for instance); the start of that stretch is announced once to screen
+readers (`aria-live="polite"`). Once the deadline passes it says so once (`role="status"`) and calls
+`onExpire()`; the server ends the session on the next request.
 
 **Stop viewing as** is a native `<form method="post">` to `sign_out_url`, not a `fetch`: the sign-out
 answers with a redirect to the identity provider that the browser must follow. It carries `_token`
 (`csrfToken`, or `<meta name="csrf-token">` read after mount, as the other forms do) and, for a
 `sign_out_method` other than `POST`, Laravel's `_method`. A second submit is ignored. A `sign_out_url`
 that is not a same-origin path or an http(s) URL renders no action (and `viewAsContextFrom` rejects it).
-Other props: `copy` (`label`, `title(personName)`, `viewedBy(actorName)`, `reason(reason)`,
-`endsIn(remaining)`, `ended`, `stopLabel`, `stoppingLabel`), `className` and `now()` (the clock).
-`formatViewAsRemaining(ms)` is the countdown's `m:ss` / `h:mm:ss` formatter.
+Other props: `copy` (`label`, `title(personName)`, `readOnly`, `viewedBy(actorName)`,
+`reason(reason)`, `endsIn(remaining, at)`, `endingSoon`, `ended`, `stopLabel`, `stoppingLabel`),
+`className`, `now()` (the clock) and `formatTime(deadline)` (the deadline in the viewer's time; the
+browser's short time by default). `formatViewAsRemaining(ms)` is the countdown's `m:ss` / `h:mm:ss`
+formatter.
 
 ## API credentials
 

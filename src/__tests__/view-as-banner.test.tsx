@@ -46,6 +46,7 @@ describe('viewAsContextFrom', () => {
       { ...viewAs, sign_out_url: '/\\evil.example.test/logout' },
       { ...viewAs, sign_out_method: 1 },
       { ...viewAs, user_name: 7 },
+      { ...viewAs, read_only: 'yes' },
     ]) {
       expect(viewAsContextFrom(bad)).toBeNull();
     }
@@ -55,6 +56,12 @@ describe('viewAsContextFrom', () => {
     expect(viewAsContextFrom({ ...viewAs, user_name: 'Synthetic Member' })).toEqual({ ...viewAs, user_name: 'Synthetic Member' });
     expect(viewAsContextFrom({ ...viewAs, user_name: null })).toEqual({ ...viewAs, user_name: null });
     expect(viewAsContextFrom({ ...viewAs, user_name: '  ' })).toEqual({ ...viewAs, user_name: null });
+  });
+
+  it('keeps read_only when sent and leaves it out when not', () => {
+    expect(viewAsContextFrom({ ...viewAs, read_only: true })).toEqual({ ...viewAs, read_only: true });
+    expect(viewAsContextFrom({ ...viewAs, read_only: false })).toEqual({ ...viewAs, read_only: false });
+    expect(viewAsContextFrom(viewAs)).not.toHaveProperty('read_only');
   });
 });
 
@@ -79,7 +86,7 @@ describe('ViewAsBanner', () => {
 
     const region = screen.getByRole('region', { name: 'Viewing as another person' });
     expect(region).toHaveProperty('dataset.viewAsBanner', '');
-    expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
+    expect(screen.getByText("You're viewing as Synthetic Member")).toBeTruthy();
     expect(screen.getByText('Opened by Synthetic Support')).toBeTruthy();
     expect(screen.getByText('Reason: Reproducing a reported display problem')).toBeTruthy();
   });
@@ -87,36 +94,74 @@ describe('ViewAsBanner', () => {
   it('names the person from the payload when no personName is given', () => {
     render(<ViewAsBanner components={components} viewAs={{ ...viewAs, user_name: 'Synthetic Member' }} now={() => START} />);
 
-    expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
+    expect(screen.getByText("You're viewing as Synthetic Member")).toBeTruthy();
   });
 
   it('prefers an explicit personName to the payload', () => {
     render(<ViewAsBanner components={components} viewAs={{ ...viewAs, user_name: 'Payload Name' }} personName="Synthetic Member" now={() => START} />);
 
-    expect(screen.getByText('Viewing as Synthetic Member')).toBeTruthy();
-    expect(screen.queryByText('Viewing as Payload Name')).toBeNull();
+    expect(screen.getByText("You're viewing as Synthetic Member")).toBeTruthy();
+    expect(screen.queryByText("You're viewing as Payload Name")).toBeNull();
   });
 
   it('omits an empty reason and uses a generic heading without a name', () => {
     render(<ViewAsBanner components={components} viewAs={{ ...viewAs, reason: '' }} now={() => START} />);
 
-    expect(screen.getByText('Viewing as another person', { selector: 'p' })).toBeTruthy();
+    expect(screen.getByText("You're viewing as another person", { selector: 'p' })).toBeTruthy();
     expect(screen.queryByText(/^Reason:/)).toBeNull();
+  });
+
+  it('says it is read-only only when the payload says so', () => {
+    const { rerender } = render(<ViewAsBanner components={components} viewAs={{ ...viewAs, read_only: true }} now={() => START} />);
+    expect(screen.getByText('Read-only: nothing you do here is saved or sent.')).toBeTruthy();
+
+    rerender(<ViewAsBanner components={components} viewAs={{ ...viewAs, read_only: false }} now={() => START} />);
+    expect(screen.queryByText(/^Read-only/)).toBeNull();
+
+    rerender(<ViewAsBanner components={components} viewAs={viewAs} now={() => START} />);
+    expect(screen.queryByText(/^Read-only/)).toBeNull();
+  });
+
+  it('marks the last two minutes and announces their start once', () => {
+    vi.useFakeTimers();
+    let clock = START + 12 * 60 * 1000 + 59 * 1000;
+    render(<ViewAsBanner components={components} viewAs={viewAs} now={() => clock} formatTime={() => '1:15 PM'} />);
+
+    const region = screen.getByRole('region', { name: 'Viewing as another person' });
+    const live = region.querySelector('[data-view-as-banner-live]');
+    expect(region.hasAttribute('data-ending-soon')).toBe(false);
+    expect(live?.textContent).toBe('');
+
+    clock += 1000;
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole('timer').textContent).toBe('Ends in 2:00 · 1:15 PM');
+    expect(region.hasAttribute('data-ending-soon')).toBe(true);
+    expect(live?.getAttribute('aria-live')).toBe('polite');
+    expect(live?.textContent).toBe('Less than two minutes left.');
+
+    clock += 30 * 1000;
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(live?.textContent).toBe('Less than two minutes left.');
+
+    clock = Date.parse('2026-12-05T12:15:00Z');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(region.hasAttribute('data-ending-soon')).toBe(true);
+    expect(screen.getByRole('status').textContent).toMatch(/This view has ended/);
   });
 
   it('counts down to the deadline and says once when it has passed', () => {
     vi.useFakeTimers();
     let clock = START + 10 * 60 * 1000;
     const onExpire = vi.fn();
-    render(<ViewAsBanner components={components} viewAs={viewAs} now={() => clock} onExpire={onExpire} />);
+    render(<ViewAsBanner components={components} viewAs={viewAs} now={() => clock} onExpire={onExpire} formatTime={() => '1:15 PM'} />);
 
     const timer = screen.getByRole('timer');
-    expect(timer.textContent).toBe('Ends in 5:00');
+    expect(timer.textContent).toBe('Ends in 5:00 · 1:15 PM');
     expect(timer.querySelector('time')?.getAttribute('dateTime')).toBe('2026-12-05T12:15:00Z');
 
     clock += 1000;
     act(() => { vi.advanceTimersByTime(1000); });
-    expect(screen.getByRole('timer').textContent).toBe('Ends in 4:59');
+    expect(screen.getByRole('timer').textContent).toBe('Ends in 4:59 · 1:15 PM');
 
     clock = Date.parse('2026-12-05T12:15:00Z');
     act(() => { vi.advanceTimersByTime(1000); });
