@@ -19,6 +19,12 @@ export interface ViewAsContext {
   reason: string;
   /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
   expires_at: string;
+  /**
+   * Whether writes are refused while viewing as (auth-laravel's `impersonation.read_only`). Sent by
+   * auth-laravel since its `read_only` addition; absent from older payloads, when the banner says
+   * nothing about it.
+   */
+  read_only?: boolean;
   /** Where "Stop viewing as" submits: the application's sign-out route. */
   sign_out_url: string;
   /** `POST` unless the server says otherwise; anything else is sent as Laravel's `_method`. */
@@ -32,12 +38,13 @@ export interface ViewAsContext {
 export function viewAsContextFrom(value: unknown): ViewAsContext | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
-  const { actor_name, user_name, reason, expires_at, sign_out_url, sign_out_method } = candidate;
+  const { actor_name, user_name, reason, expires_at, read_only, sign_out_url, sign_out_method } = candidate;
   if (typeof actor_name !== 'string' || actor_name.trim() === '' || typeof reason !== 'string'
     || typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))
     || typeof sign_out_url !== 'string' || safeFormAction(sign_out_url) === null
     || (sign_out_method !== undefined && typeof sign_out_method !== 'string')
-    || (user_name !== undefined && user_name !== null && typeof user_name !== 'string')) {
+    || (user_name !== undefined && user_name !== null && typeof user_name !== 'string')
+    || (read_only !== undefined && typeof read_only !== 'boolean')) {
     return null;
   }
 
@@ -46,6 +53,7 @@ export function viewAsContextFrom(value: unknown): ViewAsContext | null {
     ...(user_name === undefined ? {} : { user_name: typeof user_name === 'string' && user_name.trim() !== '' ? user_name : null }),
     reason,
     expires_at,
+    ...(read_only === undefined ? {} : { read_only }),
     sign_out_url,
     ...(sign_out_method === undefined ? {} : { sign_out_method }),
   };
@@ -60,8 +68,12 @@ export interface ViewAsBannerCopy {
   viewedBy: (actorName: string) => string;
   /** The reason line; not shown for an empty reason. */
   reason: (reason: string) => string;
-  /** The countdown, e.g. "Ends in 4:59". */
-  endsIn: (remaining: string) => string;
+  /** Shown when the payload says writes are refused (`read_only`). */
+  readOnly: string;
+  /** The countdown and the deadline in the viewer's time, e.g. "Ends in 4:59 · 1:15 PM". */
+  endsIn: (remaining: string, at: string) => string;
+  /** Announced once to screen readers when the last two minutes begin. */
+  endingSoon: string;
   /** Shown, and announced once, when the deadline has passed. */
   ended: string;
   stopLabel: string;
@@ -70,10 +82,12 @@ export interface ViewAsBannerCopy {
 
 const DEFAULT_COPY: ViewAsBannerCopy = {
   label: 'Viewing as another person',
-  title: (personName) => (personName ? `Viewing as ${personName}` : 'Viewing as another person'),
+  title: (personName) => (personName ? `You're viewing as ${personName}` : "You're viewing as another person"),
   viewedBy: (actorName) => `Opened by ${actorName}`,
   reason: (reason) => `Reason: ${reason}`,
-  endsIn: (remaining) => `Ends in ${remaining}`,
+  readOnly: 'Read-only: nothing you do here is saved or sent.',
+  endsIn: (remaining, at) => `Ends in ${remaining} · ${at}`,
+  endingSoon: 'Less than two minutes left.',
   ended: 'This view has ended. Your next page load returns you to the identity provider.',
   stopLabel: 'Stop viewing as',
   stoppingLabel: 'Stopping…',
@@ -98,6 +112,19 @@ export interface ViewAsBannerProps {
   onExpire?: () => void;
   /** The clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   now?: () => number;
+  /** The deadline in the viewer's time, for the countdown. Defaults to the browser's short time. */
+  formatTime?: (deadline: Date) => string;
+}
+
+/** The last stretch before the deadline, when the banner carries `data-ending-soon`. */
+const VIEW_AS_ENDING_SOON_MS = 2 * 60 * 1000;
+
+const VISUALLY_HIDDEN: React.CSSProperties = {
+  position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
+};
+
+function defaultFormatTime(deadline: Date): string {
+  return deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 /**
@@ -126,13 +153,17 @@ export function formatViewAsRemaining(milliseconds: number): string {
 
 /**
  * The banner a page shows while a provider administrator views it as someone else: who is
- * viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+ * viewing, why, whether it is read-only, a live countdown to the deadline, and **Stop viewing as**.
+ *
+ * In the last two minutes, and once the deadline has passed, the region carries
+ * `data-ending-soon` for the application to style (red, for instance); the start of that stretch
+ * is announced once to screen readers.
  *
  * "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
  * because the sign-out answers with a redirect to the identity provider that the browser must
  * follow. The countdown starts after mount, so server rendering and the first client render match.
  */
-export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now }: ViewAsBannerProps) {
+export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now, formatTime = defaultFormatTime }: ViewAsBannerProps) {
   if (!components?.Button) throw new Error('bwh-auth requires an injected Button component');
   const { Button } = components;
   const text: ViewAsBannerCopy = { ...DEFAULT_COPY, ...copy };
@@ -164,6 +195,7 @@ export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy =
   }, [active, deadline]);
 
   const expired = clock !== null && !Number.isNaN(deadline) && clock >= deadline;
+  const endingSoon = clock !== null && !Number.isNaN(deadline) && deadline - clock <= VIEW_AS_ENDING_SOON_MS;
 
   React.useEffect(() => {
     if (!expired || expiredNotified.current) return;
@@ -198,18 +230,25 @@ export function ViewAsBanner({ components, viewAs, personName, csrfToken, copy =
   }
 
   return (
-    <section aria-label={text.label} className={className ?? 'flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm'} data-view-as-banner="">
+    <section
+      aria-label={text.label}
+      className={className ?? 'flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm'}
+      data-view-as-banner=""
+      data-ending-soon={endingSoon ? '' : undefined}
+    >
       <div className="space-y-1">
         <p className="font-medium">{text.title(personName ?? viewAs.user_name ?? undefined)}</p>
+        {viewAs.read_only === true ? <p>{text.readOnly}</p> : null}
         <p>{text.viewedBy(viewAs.actor_name)}</p>
         {viewAs.reason.trim() !== '' ? <p>{text.reason(viewAs.reason)}</p> : null}
         {expired ? (
           <p role="status">{text.ended}</p>
         ) : clock !== null ? (
           <p role="timer">
-            <time dateTime={viewAs.expires_at}>{text.endsIn(formatViewAsRemaining(deadline - clock))}</time>
+            <time dateTime={viewAs.expires_at}>{text.endsIn(formatViewAsRemaining(deadline - clock), formatTime(new Date(deadline)))}</time>
           </p>
         ) : null}
+        <p aria-live="polite" style={VISUALLY_HIDDEN} data-view-as-banner-live="">{endingSoon && !expired ? text.endingSoon : ''}</p>
       </div>
       {action !== null ? (
         <form method="post" action={action} onSubmit={stop}>

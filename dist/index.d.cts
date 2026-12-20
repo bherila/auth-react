@@ -692,6 +692,12 @@ export interface ViewAsContext {
   reason: string;
   /** The deadline, an RFC 3339 instant (`2026-12-05T12:15:00Z`). */
   expires_at: string;
+  /**
+   * Whether writes are refused while viewing as (auth-laravel's `impersonation.read_only`). Sent by
+   * auth-laravel since its `read_only` addition; absent from older payloads, when the banner says
+   * nothing about it.
+   */
+  read_only?: boolean;
   /** Where "Stop viewing as" submits: the application's sign-out route. */
   sign_out_url: string;
   /** `POST` unless the server says otherwise; anything else is sent as Laravel's `_method`. */
@@ -711,8 +717,12 @@ export interface ViewAsBannerCopy {
   viewedBy: (actorName: string) => string;
   /** The reason line; not shown for an empty reason. */
   reason: (reason: string) => string;
-  /** The countdown, e.g. "Ends in 4:59". */
-  endsIn: (remaining: string) => string;
+  /** Shown when the payload says writes are refused (`read_only`). */
+  readOnly: string;
+  /** The countdown and the deadline in the viewer's time, e.g. "Ends in 4:59 · 1:15 PM". */
+  endsIn: (remaining: string, at: string) => string;
+  /** Announced once to screen readers when the last two minutes begin. */
+  endingSoon: string;
   /** Shown, and announced once, when the deadline has passed. */
   ended: string;
   stopLabel: string;
@@ -736,18 +746,24 @@ export interface ViewAsBannerProps {
   onExpire?: () => void;
   /** The clock, in milliseconds since the epoch. Defaults to `Date.now`. */
   now?: () => number;
+  /** The deadline in the viewer's time, for the countdown. Defaults to the browser's short time. */
+  formatTime?: (deadline: Date) => string;
 }
 /** `m:ss`, or `h:mm:ss` from an hour up. */
 export declare function formatViewAsRemaining(milliseconds: number): string;
 /**
  * The banner a page shows while a provider administrator views it as someone else: who is
- * viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+ * viewing, why, whether it is read-only, a live countdown to the deadline, and **Stop viewing as**.
+ *
+ * In the last two minutes, and once the deadline has passed, the region carries
+ * `data-ending-soon` for the application to style (red, for instance); the start of that stretch
+ * is announced once to screen readers.
  *
  * "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
  * because the sign-out answers with a redirect to the identity provider that the browser must
  * follow. The countdown starts after mount, so server rendering and the first client render match.
  */
-export declare function ViewAsBanner({ components, viewAs, personName, csrfToken, copy, className, onExpire, now }: ViewAsBannerProps): React.JSX.Element | null;
+export declare function ViewAsBanner({ components, viewAs, personName, csrfToken, copy, className, onExpire, now, formatTime }: ViewAsBannerProps): React.JSX.Element | null;
 export interface AppSwitcherConfig {
   /** Trusted deployment setting, including the mount path for an embedded provider. */
   providerUrl: string;

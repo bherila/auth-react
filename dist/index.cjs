@@ -3052,7 +3052,7 @@ async function loadPage(url, request) {
 		page
 	};
 }
-function defaultFormatTime(iso) {
+function defaultFormatTime$1(iso) {
 	const date = new Date(iso);
 	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
 }
@@ -3061,7 +3061,7 @@ function defaultFormatTime(iso) {
 * endpoint (`GET /api/auth/audit-log`, enabled by `bherila-auth.audit.routes_enabled`,
 * session-authenticated). Newest first, with "Load more" for older pages.
 */
-function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, events = SIGN_IN_AUDIT_EVENTS, request, formatTime = defaultFormatTime, eventLabels = {}, methodLabels = {}, emptyMessage = "No sign-in activity yet.", label = "Sign-in history", className, onError }) {
+function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, events = SIGN_IN_AUDIT_EVENTS, request, formatTime = defaultFormatTime$1, eventLabels = {}, methodLabels = {}, emptyMessage = "No sign-in activity yet.", label = "Sign-in history", className, onError }) {
 	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
 	const { Button, Alert, Badge } = components;
 	const [rows, setRows] = react.useState([]);
@@ -3212,27 +3212,46 @@ function SignInHistory({ components, url = "/api/auth/audit-log", perPage = 20, 
 */
 function viewAsContextFrom(value) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-	const { actor_name, user_name, reason, expires_at, sign_out_url, sign_out_method } = value;
-	if (typeof actor_name !== "string" || actor_name.trim() === "" || typeof reason !== "string" || typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)) || typeof sign_out_url !== "string" || safeFormAction(sign_out_url) === null || sign_out_method !== void 0 && typeof sign_out_method !== "string" || user_name !== void 0 && user_name !== null && typeof user_name !== "string") return null;
+	const { actor_name, user_name, reason, expires_at, read_only, sign_out_url, sign_out_method } = value;
+	if (typeof actor_name !== "string" || actor_name.trim() === "" || typeof reason !== "string" || typeof expires_at !== "string" || Number.isNaN(Date.parse(expires_at)) || typeof sign_out_url !== "string" || safeFormAction(sign_out_url) === null || sign_out_method !== void 0 && typeof sign_out_method !== "string" || user_name !== void 0 && user_name !== null && typeof user_name !== "string" || read_only !== void 0 && typeof read_only !== "boolean") return null;
 	return {
 		actor_name,
 		...user_name === void 0 ? {} : { user_name: typeof user_name === "string" && user_name.trim() !== "" ? user_name : null },
 		reason,
 		expires_at,
+		...read_only === void 0 ? {} : { read_only },
 		sign_out_url,
 		...sign_out_method === void 0 ? {} : { sign_out_method }
 	};
 }
 const DEFAULT_COPY = {
 	label: "Viewing as another person",
-	title: (personName) => personName ? `Viewing as ${personName}` : "Viewing as another person",
+	title: (personName) => personName ? `You're viewing as ${personName}` : "You're viewing as another person",
 	viewedBy: (actorName) => `Opened by ${actorName}`,
 	reason: (reason) => `Reason: ${reason}`,
-	endsIn: (remaining) => `Ends in ${remaining}`,
+	readOnly: "Read-only: nothing you do here is saved or sent.",
+	endsIn: (remaining, at) => `Ends in ${remaining} · ${at}`,
+	endingSoon: "Less than two minutes left.",
 	ended: "This view has ended. Your next page load returns you to the identity provider.",
 	stopLabel: "Stop viewing as",
 	stoppingLabel: "Stopping…"
 };
+/** The last stretch before the deadline, when the banner carries `data-ending-soon`. */
+const VIEW_AS_ENDING_SOON_MS = 12e4;
+const VISUALLY_HIDDEN = {
+	position: "absolute",
+	width: 1,
+	height: 1,
+	overflow: "hidden",
+	clip: "rect(0 0 0 0)",
+	whiteSpace: "nowrap"
+};
+function defaultFormatTime(deadline) {
+	return deadline.toLocaleTimeString([], {
+		hour: "numeric",
+		minute: "2-digit"
+	});
+}
 /**
 * A form action that cannot execute script: a same-origin path, or an http(s) URL. A path that a
 * browser would read as protocol-relative (`//host`, `/\host`) is refused.
@@ -3256,13 +3275,17 @@ function formatViewAsRemaining(milliseconds) {
 }
 /**
 * The banner a page shows while a provider administrator views it as someone else: who is
-* viewing, why, a live countdown to the deadline, and **Stop viewing as**.
+* viewing, why, whether it is read-only, a live countdown to the deadline, and **Stop viewing as**.
+*
+* In the last two minutes, and once the deadline has passed, the region carries
+* `data-ending-soon` for the application to style (red, for instance); the start of that stretch
+* is announced once to screen readers.
 *
 * "Stop viewing as" submits an ordinary form (not `fetch`) to `sign_out_url` with the CSRF token,
 * because the sign-out answers with a redirect to the identity provider that the browser must
 * follow. The countdown starts after mount, so server rendering and the first client render match.
 */
-function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now }) {
+function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, className, onExpire, now = Date.now, formatTime = defaultFormatTime }) {
 	if (!components?.Button) throw new Error("bwh-auth requires an injected Button component");
 	const { Button } = components;
 	const text = {
@@ -3293,6 +3316,7 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 		return () => window.clearInterval(interval);
 	}, [active, deadline]);
 	const expired = clock !== null && !Number.isNaN(deadline) && clock >= deadline;
+	const endingSoon = clock !== null && !Number.isNaN(deadline) && deadline - clock <= VIEW_AS_ENDING_SOON_MS;
 	react.useEffect(() => {
 		if (!expired || expiredNotified.current) return;
 		expiredNotified.current = true;
@@ -3323,6 +3347,7 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 		"aria-label": text.label,
 		className: className ?? "flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-sm",
 		"data-view-as-banner": "",
+		"data-ending-soon": endingSoon ? "" : void 0,
 		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 			className: "space-y-1",
 			children: [
@@ -3330,6 +3355,7 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 					className: "font-medium",
 					children: text.title(personName ?? viewAs.user_name ?? void 0)
 				}),
+				viewAs.read_only === true ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: text.readOnly }) : null,
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: text.viewedBy(viewAs.actor_name) }),
 				viewAs.reason.trim() !== "" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: text.reason(viewAs.reason) }) : null,
 				expired ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
@@ -3339,9 +3365,15 @@ function ViewAsBanner({ components, viewAs, personName, csrfToken, copy = {}, cl
 					role: "timer",
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
 						dateTime: viewAs.expires_at,
-						children: text.endsIn(formatViewAsRemaining(deadline - clock))
+						children: text.endsIn(formatViewAsRemaining(deadline - clock), formatTime(new Date(deadline)))
 					})
-				}) : null
+				}) : null,
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					"aria-live": "polite",
+					style: VISUALLY_HIDDEN,
+					"data-view-as-banner-live": "",
+					children: endingSoon && !expired ? text.endingSoon : ""
+				})
 			]
 		}), action !== null ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
 			method: "post",
