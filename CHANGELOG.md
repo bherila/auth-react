@@ -3,7 +3,7 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
-## Unreleased
+## 0.11.0
 
 - `PasskeySection` accepts `signInAgain` (`{ href, label?, message? }`). With it, a 423
   `password_confirmation_required` or a 403 `fresh_sign_in_required` on add or remove shows
