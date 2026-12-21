@@ -648,7 +648,7 @@ sign-in is too old to add or remove passkeys.
 
 ## Development toolchain
 
-Use pnpm 12.29.0 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
+Use pnpm 12.30.1 and Node 22.22.2+, 24.15.0+, or 26+. The supported Node
 ranges match the build/test dependencies; CI covers both minimum versions and
 Node 26. Run focused checks locally and use CI for the full tests, typecheck,
 build and packed-consumer matrix.
