@@ -38,7 +38,7 @@ for (const peer of peers) {
     const readExports = (path, file) => declarationExports(readFileSync(join(path, file), 'utf8'));
     const baselineExports = readExports(baseline, 'dist/index.d.ts');
     // Runtime values added since the baseline, then type-only exports added since it.
-    const additions = ['AppSwitcher', 'AuthBrowserHelp', 'EmailCodeForm', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
+    const additions = ['AppSwitcher', 'AuthBrowserHelp', 'EmailCodeForm', 'FreshSignInRequiredError', 'PasswordConfirmationRequiredError', 'SIGN_IN_AUDIT_EVENTS', 'SignInHistory',
       'ViewAsBanner', 'confirmPasskey', 'confirmPasswordForPasskey', 'detectAuthBrowserIssues', 'formatViewAsRemaining',
       'InvitationTree', 'invitationRows', 'emptyListSelection', 'listSelectionReducer', 'orderedSelection', 'selectionRange', 'useListSelection',
       'parseAuthAuditLogPage', 'readAuthBrowserEnvironment', 'viewAsContextFrom'];
@@ -47,7 +47,8 @@ for (const peer of peers) {
       'type AuthBrowserIssueKind', 'type AuthFormMethod', 'type ChangePasswordFormProps', 'type EmailCodeFormActions', 'type EmailCodeFormCopy',
       'type EmailCodeFormProps', 'type SignInHistoryComponents', 'type SignInHistoryProps', 'type SignInHistoryRequest', 'type TwoFactorFormProps',
       'type ViewAsBannerComponents', 'type ViewAsBannerCopy', 'type ViewAsBannerProps', 'type ViewAsContext',
-      'type InvitationMember', 'type ListSelectionAction', 'type ListSelectionModifiers', 'type ListSelectionState', 'type UseListSelectionOptions', 'type UseListSelectionResult'];
+      'type InvitationMember', 'type ListSelectionAction', 'type ListSelectionModifiers', 'type ListSelectionState', 'type UseListSelectionOptions', 'type UseListSelectionResult',
+      'type PasskeySectionProps', 'type PasskeySignInAgain'];
     const expectedExports = [...baselineExports, ...additions, ...typeAdditions].sort();
     assert.deepEqual(readExports(installed, 'dist/index.d.ts'), expectedExports);
     assert.deepEqual(readExports(installed, 'dist/index.d.cts'), expectedExports);
@@ -91,6 +92,7 @@ for (const bundle of [esm, cjs]) {
   assert.match(renderToStaticMarkup(createElement(bundle.ViewAsBanner, { components, viewAs, csrfToken: 'packed' })), /Opened by Synthetic Support.*action="[^"]*logout"/);
   assert.equal(bundle.viewAsContextFrom({ ...viewAs, sign_out_url: 'javascript:alert(1)' }), null);
   assert.ok(new bundle.PasswordConfirmationRequiredError() instanceof Error);
+  assert.equal(new bundle.FreshSignInRequiredError('Sign in again.').serverMessage, 'Sign in again.');
   await assert.rejects(bundle.confirmPasswordForPasskey({ password: 'synthetic', signal: AbortSignal.abort() }), { name: 'AbortError' });
   await assert.rejects(bundle.confirmPasskey({ signal: AbortSignal.abort() }), { name: 'AbortError' });
   const html = renderToStaticMarkup(createElement(bundle.ScopePicker, {

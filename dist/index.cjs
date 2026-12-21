@@ -149,10 +149,26 @@ var PasswordConfirmationRequiredError = class extends Error {
 		this.name = "PasswordConfirmationRequiredError";
 	}
 };
+/**
+* The identity provider's shared refusal: HTTP 403 with `{"error":"fresh_sign_in_required"}`.
+* `message` stays the server's `error` code, as for any other refusal; the server's
+* human-readable `message` and `purpose` are kept in `serverMessage` and `purpose`.
+*/
+var FreshSignInRequiredError = class extends Error {
+	serverMessage;
+	purpose;
+	constructor(serverMessage = null, purpose = null) {
+		super("fresh_sign_in_required");
+		this.name = "FreshSignInRequiredError";
+		this.serverMessage = serverMessage;
+		this.purpose = purpose;
+	}
+};
 async function assertPasskeyResponse(response, fallback) {
 	if (response.ok) return;
 	const result = await response.json().catch(() => null);
 	if (response.status === 423 && result?.error === "password_confirmation_required") throw new PasswordConfirmationRequiredError();
+	if (response.status === 403 && result?.error === "fresh_sign_in_required") throw new FreshSignInRequiredError(typeof result.message === "string" && result.message !== "" ? result.message : null, typeof result.purpose === "string" ? result.purpose : null);
 	const message = typeof result?.error === "string" ? result.error : typeof result?.message === "string" ? result.message : fallback;
 	throw new Error(message);
 }
@@ -1246,7 +1262,11 @@ function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, testC
 	});
 }
 // src/passkey-section.tsx
-function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
+const defaultSignInAgainLabel = "Sign in again";
+function defaultSignInAgainMessage(kind) {
+	return `${kind === "remove" ? "Removing" : "Adding"} a passkey needs a recent sign-in. You will come straight back here.`;
+}
+function PasskeySection({ endpoints = {}, components, onSuccess, onError, signInAgain, disabled = false }) {
 	const { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } = resolveAuthComponents(components);
 	const [passkeys, setPasskeys] = react.useState([]);
 	const [loading, setLoading] = react.useState(true);
@@ -1255,6 +1275,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 	const [pending, setPending] = react.useState(null);
 	const [password, setPassword] = react.useState("");
 	const [confirmationError, setConfirmationError] = react.useState("");
+	const [signInNotice, setSignInNotice] = react.useState(null);
 	const operation = react.useRef(null);
 	const passwordId = react.useId();
 	react.useEffect(() => {
@@ -1264,6 +1285,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 		setPassword("");
 		setConfirmationError("");
 		setPendingName("");
+		setSignInNotice(null);
 		return () => {
 			operation.current?.abort();
 			operation.current = null;
@@ -1297,13 +1319,18 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 	react.useEffect(() => {
 		fetchPasskeys();
 	}, [fetchPasskeys]);
+	function showSignInAgain(kind, serverMessage) {
+		setSignInNotice(serverMessage || signInAgain?.message || defaultSignInAgainMessage(kind));
+	}
 	async function runAction(action, method) {
+		if (disabled) return;
 		if (operation.current && !operation.current.signal.aborted) return;
 		const controller = new AbortController();
 		operation.current = controller;
 		const submittedPassword = password;
 		setPassword("");
 		setConfirmationError("");
+		if (signInAgain) setSignInNotice(null);
 		setBusy(action.kind);
 		try {
 			if (method === "password") await confirmPasswordForPasskey({
@@ -1339,7 +1366,10 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 			await fetchPasskeys();
 		} catch (caughtError) {
 			if (!controller.signal.aborted && !isAbortError(caughtError)) {
-				if (caughtError instanceof PasswordConfirmationRequiredError) {
+				if (signInAgain && (caughtError instanceof PasswordConfirmationRequiredError || caughtError instanceof FreshSignInRequiredError)) {
+					setPending(null);
+					showSignInAgain(action.kind, caughtError instanceof FreshSignInRequiredError ? caughtError.serverMessage : null);
+				} else if (caughtError instanceof PasswordConfirmationRequiredError) {
 					setPending(action);
 					if (method) setConfirmationError("Confirmation is still required. Try again or sign in again.");
 				} else {
@@ -1373,6 +1403,12 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 				},
 				signal
 			});
+			if (signInAgain && (res.status === 423 || res.status === 403)) {
+				const refusal = await res.json().catch(() => null);
+				if (!(res.status === 423 ? refusal?.error === "password_confirmation_required" : refusal?.error === "fresh_sign_in_required")) throw new Error("Delete failed");
+				if (!signal.aborted) showSignInAgain("remove", res.status === 403 && typeof refusal?.message === "string" ? refusal.message : null);
+				return;
+			}
 			if (allowConfirmation && res.status === 423 && (await res.json())?.error === "password_confirmation_required") {
 				if (!signal.aborted) setPending(action);
 				return;
@@ -1418,7 +1454,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 						variant: "ghost",
 						size: "icon",
 						"aria-label": "Delete passkey",
-						disabled: !!busy || !!pending,
+						disabled: disabled || !!busy || !!pending,
 						onClick: () => void runAction({
 							kind: "remove",
 							passkey,
@@ -1438,6 +1474,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Input, {
 						id: "passkey-name",
 						value: pendingName,
+						disabled,
 						onChange: (event) => setPendingName(event.target.value),
 						placeholder: getDefaultPasskeyName()
 					})]
@@ -1445,10 +1482,23 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 					type: "button",
 					className: "self-end",
 					variant: "outline",
-					disabled: !!busy || !!pending,
+					disabled: disabled || !!busy || !!pending,
 					onClick: () => void runAction({ kind: "register" }),
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Plus, {}), busy === "register" ? "Registering..." : "Add Passkey"]
 				})]
+			}) : null,
+			signInAgain ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				role: "status",
+				"aria-live": "polite",
+				className: "space-y-1",
+				children: signInNotice ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "text-sm",
+					children: signInNotice
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+					href: signInAgain.href,
+					className: "text-sm font-medium underline underline-offset-4",
+					children: signInAgain.label || defaultSignInAgainLabel
+				})] }) : null
 			}) : null,
 			pending ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				role: "group",
@@ -1470,7 +1520,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 							type: "password",
 							autoComplete: "current-password",
 							value: password,
-							disabled: !!busy,
+							disabled: disabled || !!busy,
 							onChange: (event) => setPassword(event.target.value)
 						})]
 					}),
@@ -1483,14 +1533,14 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError }) {
 						children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 								type: "button",
-								disabled: !!busy || password.length === 0,
+								disabled: disabled || !!busy || password.length === 0,
 								onClick: () => void runAction(pending, "password"),
 								children: "Confirm password and continue"
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 								type: "button",
 								variant: "outline",
-								disabled: !!busy,
+								disabled: disabled || !!busy,
 								onClick: () => void runAction(pending, "passkey"),
 								children: "Use existing passkey"
 							}),
@@ -3421,6 +3471,10 @@ function providerLinks({ providerUrl, launcherPath = "/applications", accountPat
 		return null;
 	}
 }
+/** Tells the provider which application the person left, for its "Back to …" link; never a URL. */
+function fromApplication(href, currentAppKey) {
+	return typeof currentAppKey === "string" && currentAppKey !== "" ? `${href}?from=${encodeURIComponent(currentAppKey)}` : href;
+}
 /** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
 function AppSwitcher({ config, ...props }) {
 	const links = config && providerLinks(config);
@@ -3569,7 +3623,7 @@ function SwitcherPanel({ links, applications, artwork, components, currentAppKey
 					}) }, app.key + ":" + index))
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-					href: links.launcher,
+					href: fromApplication(links.launcher, currentAppKey),
 					referrerPolicy: "no-referrer",
 					className: linkStyle,
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.ArrowUpRight, {
@@ -3578,7 +3632,7 @@ function SwitcherPanel({ links, applications, artwork, components, currentAppKey
 					}), text.all]
 				}),
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-					href: links.account,
+					href: fromApplication(links.account, currentAppKey),
 					referrerPolicy: "no-referrer",
 					className: linkStyle,
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.UserRound, {
@@ -4012,6 +4066,7 @@ exports.AppSwitcher = AppSwitcher;
 exports.AuthBrowserHelp = AuthBrowserHelp;
 exports.ChangePasswordForm = ChangePasswordForm;
 exports.EmailCodeForm = EmailCodeForm;
+exports.FreshSignInRequiredError = FreshSignInRequiredError;
 exports.InvitationTree = InvitationTree;
 exports.LoginForm = LoginForm;
 exports.PasskeyLoginButton = PasskeyLoginButton;

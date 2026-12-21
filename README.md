@@ -57,7 +57,8 @@ export function AccountLinks({ switcher }: { switcher: AppSwitcherConfig | null 
 The minimum configuration is `{ providerUrl: 'https://identity.example.test' }`.
 The panel always links to **All applications** and **Account and security**. It uses
 `/applications` and `/settings` under the configured provider base, including any mount
-path. Override `launcherPath` or `accountPath` for other routes. Use a trusted deployment
+path. Override `launcherPath` or `accountPath` for other routes. With `currentAppKey`, both
+links carry `?from=<key>`, so the provider can offer a link back to this application. Use a trusted deployment
 setting for the HTTPS base. Loopback HTTP is supported for development.
 
 Pass the provider's sign-in snapshot as `applications` for one-click tiles. Each entry
@@ -614,6 +615,36 @@ When auth-laravel returns HTTP 423 with `password_confirmation_required` on remo
 `PasskeySection` prompts for a password or an existing passkey using the enrollment
 confirmation endpoints. Successful confirmation retries removal of the selected key
 once. Cancelling leaves the key in place.
+
+### Sign in again instead of the inline confirmation
+
+Pass `signInAgain` to replace that inline password or passkey confirmation with a link
+that runs the provider's ordinary sign-in and comes back. Pass `disabled` while the
+sign-in is too old to add or remove passkeys.
+
+```tsx
+<PasskeySection
+  components={components}
+  disabled={!recentSignIn}
+  signInAgain={{ href: '/login?return_to=%2Fsettings%2Fsecurity' }}
+/>
+```
+
+- `signInAgain: { href, label?, message? }`. When it is set, a 423
+  `password_confirmation_required` on add or remove does not show the password field and
+  is not retried. The attempt ends, the buttons work again and the section shows the
+  message with a link to `href` in a `role="status"` region. The default label is
+  "Sign in again". The default message is "Adding a passkey needs a recent sign-in. You will
+  come straight back here." ("Removing …" for removal).
+- With `signInAgain`, a 403 `{"error":"fresh_sign_in_required"}` on add or remove shows
+  the same notice. The notice uses the response's `message` when it has one. Other 403s
+  stay generic errors.
+- `disabled` disables the passkey name field, **Add Passkey** and each **Delete passkey**
+  button. The list still loads.
+- Without either prop, the inline confirmation and error handling are unchanged.
+  `registerPasskey`, `confirmPasskey` and `confirmPasswordForPasskey` throw
+  `FreshSignInRequiredError` (with `serverMessage` and `purpose`) for that 403. Its
+  `message` is still `fresh_sign_in_required`.
 
 ## Development toolchain
 
