@@ -3,7 +3,7 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
-## Unreleased
+## 0.11.1
 
 - Passkey sign-in ignores a server `redirect` that is not an http(s) URL or relative to the
   page (`javascript:`, `data:`) and goes to `/` instead. This covers `authenticateWithPasskey()`,
