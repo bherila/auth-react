@@ -653,13 +653,12 @@ ranges match the build/test dependencies; CI covers both minimum versions and
 Node 26. Run focused checks locally and use CI for the full tests, typecheck,
 build and packed-consumer matrix.
 
-Typechecking and declaration generation use the native TypeScript 7.0.2 compiler.
-The build uses exact tsdown 0.23.8 with rolldown-plugin-dts pinned to 0.30.2,
-whose `tsgo` backend supports the TS7.0 CLI. That fallback is deprecated upstream;
-requalify the build and packed-consumer matrix before changing either pin or
-moving to the TS7.1 API backend. No classic TypeScript compiler or ESLint engine
-is installed. `pnpm check:toolchain` verifies the resolved lock and actual
-installed package identities, including aliases.
+Typechecking and declaration generation use the native TypeScript 7.1.2 compiler.
+The build uses exact tsdown 0.23.11 with rolldown-plugin-dts pinned to 0.31.3,
+whose `tsgo` generator emits declarations through the TypeScript 7.1 API. Requalify
+the build output and packed-consumer matrix before changing any of the three pins.
+No classic TypeScript compiler or ESLint engine is installed. `pnpm check:toolchain`
+verifies the resolved lock and actual installed package identities, including aliases.
 
 The build retains `dist/index.js`, `dist/index.cjs`, `dist/index.d.ts` and
 `dist/index.d.cts`. Conditional exports route ESM and CJS consumers to matching

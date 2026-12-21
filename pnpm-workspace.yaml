@@ -1,6 +1,8 @@
 overrides:
-  # 0.30.x retains the TS7.0 native CLI backend; requalify before upgrading.
-  rolldown-plugin-dts: 0.30.2
+  # Qualified with TypeScript 7.1.2 and tsdown 0.23.11: the 7.1 API backend emits
+  # byte-identical dist files to the previous 7.0.2 CLI backend. Requalify the
+  # declarations and packed consumers before changing any of the three.
+  rolldown-plugin-dts: 0.31.3
   esbuild: 0.28.2
 allowBuilds:
   esbuild: true

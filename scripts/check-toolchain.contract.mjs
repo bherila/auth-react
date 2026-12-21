@@ -6,10 +6,11 @@ import test from 'node:test';
 import { declarationExports } from './declaration-exports.mjs';
 import { assertPackageIdentity, assertLockIdentities, inspectActiveGraph } from './check-toolchain.mjs';
 
-test('only native 7.0.2 is accepted; pure rule packages remain valid', () => {
-    assert.equal(assertPackageIdentity({ name: 'typescript', version: '7.0.2' }), '7.0.2');
+test('only native 7.1.2 is accepted; pure rule packages remain valid', () => {
+    assert.equal(assertPackageIdentity({ name: 'typescript', version: '7.1.2' }), '7.1.2');
     assert.equal(assertPackageIdentity({ name: 'eslint-plugin-react-hooks', version: '7.1.1' }), null);
     for (const manifest of [
+        { name: 'typescript', version: '7.0.2' },
         { name: 'typescript', version: '6.0.3' },
         { name: '@typescript/typescript6', version: '6.0.3' },
         { name: '@typescript/old', version: '5.9.3' },
@@ -18,7 +19,7 @@ test('only native 7.0.2 is accepted; pure rule packages remain valid', () => {
 });
 
 test('resolved package identities fail, while peer range mentions do not', () => {
-    const native = 'packages:\n  typescript@7.0.2: {}\n';
+    const native = 'packages:\n  typescript@7.1.2: {}\n';
     assert.doesNotThrow(() => assertLockIdentities(native + "  plugin@1.0.0:\n    peerDependencies:\n      eslint: ^9\n      typescript: ^6\n"));
     for (const identity of ['typescript@6.0.3', '@typescript/typescript6@6.0.3', '@typescript/old@5.9.3', 'eslint@10.14.0']) {
         for (const quote of ['', "'", '"']) {
@@ -37,7 +38,7 @@ test('active graph reads alias identities, ignores ambient packages and only ski
         return { path };
     }
     try {
-        const native = manifest('native', { name: 'typescript', version: '7.0.2', optionalDependencies: { 'other-platform': '7.0.2' } });
+        const native = manifest('native', { name: 'typescript', version: '7.1.2', optionalDependencies: { 'other-platform': '7.1.2' } });
         native.dependencies = { 'other-platform': { path: join(root, 'absent-platform') } };
         const project = manifest('project', { name: 'bwh-auth', version: '0.6.4' });
         project.devDependencies = { typescript: native };
