@@ -1,5 +1,6 @@
 name: Release
 
+# npm trusted publishing is bound to this filename and to the prod environment.
 on:
   push:
     tags:
@@ -14,25 +15,28 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 2
     steps:
-      - name: Require a verified annotated tag signature
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a verified annotated tag of a commit on main
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
-          verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified')"
-          test "${verified}" = "true"
+        run: bash .github/scripts/verify-release-tag.sh
 
-  npm:
-    name: Publish bwh-auth to npm
+  # Runs dependency and repository code, so it holds no write or OIDC permission.
+  build:
+    name: Build and verify the package
     needs: verify-tag
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
-    environment: prod
-    permissions:
-      contents: write
-      id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -42,7 +46,6 @@ jobs:
         with:
           node-version: '24'
           cache: pnpm
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -67,16 +70,64 @@ jobs:
       - name: Verify packed ESM/CJS/type consumers
         run: pnpm verify-package "$RUNNER_TEMP"/bwh-auth-*.tgz
 
-      - name: Update npm
-        run: npm install -g npm@latest
+      - name: Hand over the verified tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: bwh-auth-release
+          path: ${{ runner.temp }}/bwh-auth-*.tgz
+          if-no-files-found: error
 
+  # No checkout and no install: this job only publishes the tarball built above.
+  npm:
+    name: Publish bwh-auth to npm
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    environment: prod
+    permissions:
+      id-token: write
+    steps:
+      # The exact Node version pins its bundled npm. Trusted publishing needs npm 11.5.1 or later.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Require the pinned npm
+        run: test "$(npm --version)" = 11.21.3
+
+      - name: Download the verified tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: bwh-auth-release
+          path: ${{ runner.temp }}/package
+
+      # The file is named after package.json's version, so a tag for another version fails here.
       - name: Publish to npm
-        run: npm publish --access public --provenance
+        run: npm publish "$RUNNER_TEMP/package/bwh-auth-${GITHUB_REF_NAME#bwh-auth-v}.tgz" --access public --provenance
+
+  github-release:
+    name: Create GitHub release
+    needs: npm
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the published tarball
+        uses: actions/download-artifact@v8
+        with:
+          name: bwh-auth-release
+          path: ${{ runner.temp }}/package
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "$RUNNER_TEMP"/*.tgz \
+          gh release create "${GITHUB_REF_NAME}" "$RUNNER_TEMP"/package/*.tgz \
+            --verify-tag \
             --title "${GITHUB_REF_NAME}" \
             --notes "Automated release of ${GITHUB_REF_NAME}."

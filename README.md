@@ -722,9 +722,15 @@ The release script:
 - commits the version bump
 - creates and pushes a signed tag like `bwh-auth-v0.1.1`
 
-The release workflow verifies the tag signature, publishes to npm through its
-trusted publisher, and creates a GitHub Release with the tarball as a secondary
-artifact.
+The release workflow requires a verified signature on the tag and that the tagged
+commit is on `main`. One job without write access builds, packs and verifies the
+tarball. A second job publishes that same tarball to npm through the trusted publisher,
+and a third creates a GitHub Release with it as a secondary artifact. The tag must match
+the `package.json` version. If a later job fails, re-run only the failed jobs.
+
+npm's trusted publisher is bound to the workflow filename `release.yml` and the `prod`
+environment, so changing either also needs a change on npmjs.com. The publish job pins an
+exact Node version for its bundled npm; update both version numbers there together.
 
 Version bump options:
 
