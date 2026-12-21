@@ -1,5 +1,5 @@
 import { throwIfAborted } from './abort-utils';
-import { safeRedirectUrl } from './auth-request';
+import { defaultRateLimitMessage, parseRetryAfter, safeRedirectUrl } from './auth-request';
 import type { AuthEndpointConfig, AuthJsonResponse } from './types';
 
 export function getCsrfToken(explicitToken?: string): string {
@@ -36,6 +36,13 @@ export function arrayBufferToBase64url(buffer: ArrayBuffer): string {
 
 export function isAbortError(error: unknown): boolean {
   return error !== null && typeof error === 'object' && 'name' in error && error.name === 'AbortError';
+}
+
+/** Explain a 429 as the other forms do, without reading a body that may not be JSON. */
+function assertNotRateLimited(response: Response): void {
+  if (response.status === 429) {
+    throw new Error(defaultRateLimitMessage(parseRetryAfter(response.headers?.get?.('Retry-After'))));
+  }
 }
 
 interface AuthenticateWithPasskeyOptions {
@@ -107,11 +114,13 @@ export async function authenticateWithPasskey({ endpoints = {}, mediation, signa
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       'X-CSRF-TOKEN': getCsrfToken(endpoints.csrfToken),
     },
     signal,
   });
 
+  assertNotRateLimited(optRes);
   if (!optRes.ok) {
     throw new Error('Failed to get authentication options');
   }
@@ -151,6 +160,7 @@ export async function authenticateWithPasskey({ endpoints = {}, mediation, signa
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      Accept: 'application/json',
       'X-CSRF-TOKEN': getCsrfToken(endpoints.csrfToken),
     },
     body: JSON.stringify({
@@ -160,10 +170,13 @@ export async function authenticateWithPasskey({ endpoints = {}, mediation, signa
     signal,
   });
 
-  const result = await authRes.json();
+  assertNotRateLimited(authRes);
   if (!authRes.ok) {
-    throw new Error(result.error || result.message || 'Authentication failed');
+    const refusal = await authRes.json().catch(() => null);
+    throwIfAborted(signal);
+    throw new Error(refusal?.error || refusal?.message || 'Authentication failed');
   }
+  const result = await authRes.json();
 
   return {
     result,
@@ -198,6 +211,7 @@ export class FreshSignInRequiredError extends Error {
 
 async function assertPasskeyResponse(response: Response, fallback: string): Promise<void> {
   if (response.ok) return;
+  assertNotRateLimited(response);
   const result = await response.json().catch(() => null) as { error?: unknown; message?: unknown; purpose?: unknown } | null;
   if (response.status === 423 && result?.error === 'password_confirmation_required') {
     throw new PasswordConfirmationRequiredError();

@@ -281,6 +281,10 @@ uses the person's latest choice. Omitted helper options keep the previous
 request shape. The server must support the optional `remember` field to issue a
 persistent login cookie; older servers continue to authenticate per session.
 
+An HTTP 429 from a passkey sign-in, registration or confirmation request is reported as "Too many
+attempts. Please try again in N seconds." from the `Retry-After` header, or without a number when
+there is none.
+
 When `PasskeyLoginButton` receives `onError`, the consumer owns error display; without it, the button displays its own error.
 
 Consumers can preserve app-specific login state and design-system checkboxes
