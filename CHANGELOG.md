@@ -3,6 +3,16 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
+## Unreleased
+
+- Passkey sign-in ignores a server `redirect` that is not an http(s) URL or relative to the
+  page (`javascript:`, `data:`) and goes to `/` instead. This covers `authenticateWithPasskey()`,
+  `PasskeyLoginButton` and `LoginForm`'s passkey paths. Other redirects are unchanged, including
+  those to another origin.
+- Passkey sign-in sends `Accept: application/json`, so Laravel answers refusals as JSON. An HTTP
+  429 on sign-in, registration or confirmation reads "Too many attempts. Please try again in N
+  seconds.", as in the other forms, and a refusal that is not JSON no longer shows a parse error.
+
 ## 0.11.0
 
 - `PasskeySection` accepts `signInAgain` (`{ href, label?, message? }`). With it, a 423

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LoginForm } from '../forms';
 import { PasskeyLoginButton } from '../passkey-login-button';
+import { confirmPasskey, confirmPasswordForPasskey, registerPasskey } from '../webauthn-utils';
 import type { AuthComponentSet } from '../types';
 
 const components: AuthComponentSet = {
@@ -26,7 +27,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function mockBrowser() {
+function mockBrowser(redirect: unknown = '/signed-in') {
   const requests: Array<{
     options: CredentialRequestOptions;
     resolve: (credential: Credential) => void;
@@ -51,7 +52,7 @@ function mockBrowser() {
   const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => new Response(
     JSON.stringify(String(url).endsWith('/options')
       ? { challenge: 'AA', allowCredentials: [] }
-      : { success: true, redirect: '/signed-in' }),
+      : { success: true, redirect }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
   ));
   vi.stubGlobal('fetch', fetchMock);
@@ -75,6 +76,98 @@ function mockBrowser() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe('passkey sign-in redirects', () => {
+  it.each([
+    ['/signed-in', '/signed-in'],
+    ['https://id.example.test/continue?return=1', 'https://id.example.test/continue?return=1'],
+    ['javascript:alert(1)', '/'],
+    [' JAVASCRIPT:alert(1)', '/'],
+    ['data:text/html,hi', '/'],
+    ['', '/'],
+    [null, '/'],
+    [42, '/'],
+  ])('reads a server redirect of %j as %j', async (redirect, expected) => {
+    const browser = mockBrowser(redirect);
+    const onSuccess = vi.fn();
+    render(<PasskeyLoginButton components={{ Button: components.Button }} onSuccess={onSuccess} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+    await browser.succeed(0);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expected, expect.objectContaining({ success: true })));
+  });
+
+  it.each(['button', 'autofill'] as const)('never navigates to a script URL from the %s', async (path) => {
+    const location = { href: 'https://app.example.test/login' };
+    vi.stubGlobal('location', location);
+    const browser = mockBrowser('javascript:alert(1)');
+    if (path === 'button') {
+      render(<PasskeyLoginButton components={{ Button: components.Button }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    } else {
+      render(<LoginForm components={components} enablePasskeys enablePasskeyAutofill />);
+    }
+    await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+    await browser.succeed(0);
+    await waitFor(() => expect(location.href).toBe('/'));
+  });
+});
+
+describe('passkey refusals', () => {
+  const html = (status: number, headers: Record<string, string> = {}) =>
+    new Response('<!DOCTYPE html><title>Refused</title>', { status, headers: { 'Content-Type': 'text/html', ...headers } });
+
+  async function signInAnswering(step: 'options' | 'assertion', refusal: Response) {
+    const browser = mockBrowser();
+    const succeed = browser.fetchMock.getMockImplementation()!;
+    browser.fetchMock.mockImplementation(async (url, init) =>
+      String(url).endsWith('/options') === (step === 'options') ? refusal : succeed(url, init));
+    render(<PasskeyLoginButton components={{ Button: components.Button }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    if (step === 'assertion') {
+      await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+      await browser.succeed(0);
+    }
+    return browser;
+  }
+
+  it('asks for JSON on both sign-in requests', async () => {
+    const browser = mockBrowser();
+    const onSuccess = vi.fn();
+    render(<PasskeyLoginButton components={{ Button: components.Button }} onSuccess={onSuccess} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+    await browser.succeed(0);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
+    expect(browser.fetchMock).toHaveBeenCalledTimes(2);
+    for (const [, init] of browser.fetchMock.mock.calls) expect(init?.headers).toMatchObject({ Accept: 'application/json' });
+  });
+
+  it.each(['options', 'assertion'] as const)('explains a 429 on the %s request, with the wait when the server sent one', async (step) => {
+    await signInAnswering(step, html(429, { 'Retry-After': '45' }));
+    expect(await screen.findByText('Too many attempts. Please try again in 45 seconds.')).toBeTruthy();
+    cleanup();
+    await signInAnswering(step, html(429));
+    expect(await screen.findByText('Too many attempts. Please wait a moment and try again.')).toBeTruthy();
+  });
+
+  it('reports any other unreadable refusal plainly and keeps a readable one', async () => {
+    await signInAnswering('assertion', html(500));
+    expect(await screen.findByText('Authentication failed')).toBeTruthy();
+    cleanup();
+    await signInAnswering('assertion', new Response(JSON.stringify({ message: 'Unknown passkey.' }), { status: 422 }));
+    expect(await screen.findByText('Unknown passkey.')).toBeTruthy();
+  });
+
+  it.each([
+    ['registration', () => registerPasskey()],
+    ['passkey confirmation', () => confirmPasskey()],
+    ['password confirmation', () => confirmPasswordForPasskey({ password: 'synthetic' })],
+  ])('explains a 429 on %s the same way', async (_name, call) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ message: 'Too Many Attempts.' }), { status: 429, headers: { 'Retry-After': '45' } })));
+    await expect(call()).rejects.toThrow('Too many attempts. Please try again in 45 seconds.');
+  });
 });
 
 describe('coordinated passkey login', () => {

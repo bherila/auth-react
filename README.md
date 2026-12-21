@@ -281,6 +281,10 @@ uses the person's latest choice. Omitted helper options keep the previous
 request shape. The server must support the optional `remember` field to issue a
 persistent login cookie; older servers continue to authenticate per session.
 
+An HTTP 429 from a passkey sign-in, registration or confirmation request is reported as "Too many
+attempts. Please try again in N seconds." from the `Retry-After` header, or without a number when
+there is none.
+
 When `PasskeyLoginButton` receives `onError`, the consumer owns error display; without it, the button displays its own error.
 
 Consumers can preserve app-specific login state and design-system checkboxes
@@ -721,9 +725,15 @@ The release script:
 - commits the version bump
 - creates and pushes a signed tag like `bwh-auth-v0.1.1`
 
-The release workflow verifies the tag signature, publishes to npm through its
-trusted publisher, and creates a GitHub Release with the tarball as a secondary
-artifact.
+The release workflow requires a verified signature on the tag and that the tagged
+commit is on `main`. One job without write access builds, packs and verifies the
+tarball. A second job publishes that same tarball to npm through the trusted publisher,
+and a third creates a GitHub Release with it as a secondary artifact. The tag must match
+the `package.json` version. If a later job fails, re-run only the failed jobs.
+
+npm's trusted publisher is bound to the workflow filename `release.yml` and the `prod`
+environment, so changing either also needs a change on npmjs.com. The publish job pins an
+exact Node version for its bundled npm; update both version numbers there together.
 
 Version bump options:
 

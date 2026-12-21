@@ -56,6 +56,10 @@ function arrayBufferToBase64url(buffer) {
 function isAbortError(error) {
 	return error !== null && typeof error === "object" && "name" in error && error.name === "AbortError";
 }
+/** Explain a 429 as the other forms do, without reading a body that may not be JSON. */
+function assertNotRateLimited(response) {
+	if (response.status === 429) throw new Error(defaultRateLimitMessage(parseRetryAfter(response.headers?.get?.("Retry-After"))));
+}
 function getDefaultPasskeyName() {
 	if (typeof window === "undefined") return "Passkey";
 	const ua = window.navigator.userAgent;
@@ -89,10 +93,12 @@ async function authenticateWithPasskey({ endpoints = {}, mediation, signal, reme
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
+			Accept: "application/json",
 			"X-CSRF-TOKEN": getCsrfToken(endpoints.csrfToken)
 		},
 		signal
 	});
+	assertNotRateLimited(optRes);
 	if (!optRes.ok) throw new Error("Failed to get authentication options");
 	const options = await optRes.json();
 	throwIfAborted(signal);
@@ -128,6 +134,7 @@ async function authenticateWithPasskey({ endpoints = {}, mediation, signal, reme
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
+			Accept: "application/json",
 			"X-CSRF-TOKEN": getCsrfToken(endpoints.csrfToken)
 		},
 		body: JSON.stringify({
@@ -136,11 +143,16 @@ async function authenticateWithPasskey({ endpoints = {}, mediation, signal, reme
 		}),
 		signal
 	});
+	assertNotRateLimited(authRes);
+	if (!authRes.ok) {
+		const refusal = await authRes.json().catch(() => null);
+		throwIfAborted(signal);
+		throw new Error(refusal?.error || refusal?.message || "Authentication failed");
+	}
 	const result = await authRes.json();
-	if (!authRes.ok) throw new Error(result.error || result.message || "Authentication failed");
 	return {
 		result,
-		redirectUrl: result.redirect || "/"
+		redirectUrl: safeRedirectUrl(result.redirect) === null ? "/" : result.redirect
 	};
 }
 var PasswordConfirmationRequiredError = class extends Error {
@@ -166,6 +178,7 @@ var FreshSignInRequiredError = class extends Error {
 };
 async function assertPasskeyResponse(response, fallback) {
 	if (response.ok) return;
+	assertNotRateLimited(response);
 	const result = await response.json().catch(() => null);
 	if (response.status === 423 && result?.error === "password_confirmation_required") throw new PasswordConfirmationRequiredError();
 	if (response.status === 403 && result?.error === "fresh_sign_in_required") throw new FreshSignInRequiredError(typeof result.message === "string" && result.message !== "" ? result.message : null, typeof result.purpose === "string" ? result.purpose : null);
