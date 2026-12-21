@@ -287,13 +287,37 @@ interface PasskeyLoginButtonProps {
   onError?: (message: string) => void;
 }
 export declare function PasskeyLoginButton({ endpoints, components, className, disabled, remember, onSuccess, onError }: PasskeyLoginButtonProps): React.JSX.Element | null;
-interface PasskeySectionProps {
+/**
+ * Replaces the inline password / existing-passkey confirmation with a link that runs the
+ * provider's ordinary sign-in and returns to this page.
+ */
+export interface PasskeySignInAgain {
+  /** Where the link goes, for example `/login?return_to=%2Fsettings`. */
+  href: string;
+  /** Link text. Default: "Sign in again". */
+  label?: string;
+  /**
+   * Notice shown above the link. Default: "Adding a passkey needs a recent sign-in. You will
+   * come straight back here." (or "Removing ..."). A 403 `fresh_sign_in_required` refusal's
+   * own `message` takes precedence.
+   */
+  message?: string;
+}
+export interface PasskeySectionProps {
   endpoints?: AuthEndpointConfig;
   components: AuthComponentInput;
   onSuccess?: (message: string) => void;
   onError?: (field: string, message: string) => void;
+  /**
+   * Opt out of the inline confirmation. When given, a 423 `password_confirmation_required`
+   * or a 403 `fresh_sign_in_required` on add or remove ends the attempt and shows a notice
+   * with this link instead. Omit it to keep the inline confirmation.
+   */
+  signInAgain?: PasskeySignInAgain;
+  /** Disables adding and removing passkeys. The list still loads. */
+  disabled?: boolean;
 }
-export declare function PasskeySection({ endpoints, components, onSuccess, onError }: PasskeySectionProps): React.JSX.Element;
+export declare function PasskeySection({ endpoints, components, onSuccess, onError, signInAgain, disabled }: PasskeySectionProps): React.JSX.Element;
 /**
  * The sibling applications an identity provider reports for the signed-in person.
  *
@@ -359,6 +383,16 @@ export declare function isConditionalMediationAvailable(): Promise<boolean>;
 export declare function authenticateWithPasskey({ endpoints, mediation, signal, remember }?: AuthenticateWithPasskeyOptions): Promise<PasskeyAuthenticationResult>;
 export declare class PasswordConfirmationRequiredError extends Error {
   constructor();
+}
+/**
+ * The identity provider's shared refusal: HTTP 403 with `{"error":"fresh_sign_in_required"}`.
+ * `message` stays the server's `error` code, as for any other refusal; the server's
+ * human-readable `message` and `purpose` are kept in `serverMessage` and `purpose`.
+ */
+export declare class FreshSignInRequiredError extends Error {
+  readonly serverMessage: string | null;
+  readonly purpose: string | null;
+  constructor(serverMessage?: string | null, purpose?: string | null);
 }
 export declare function confirmPasswordForPasskey({ password, endpoints, signal }: {
   password: string;

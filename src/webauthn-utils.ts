@@ -177,11 +177,34 @@ export class PasswordConfirmationRequiredError extends Error {
   }
 }
 
+/**
+ * The identity provider's shared refusal: HTTP 403 with `{"error":"fresh_sign_in_required"}`.
+ * `message` stays the server's `error` code, as for any other refusal; the server's
+ * human-readable `message` and `purpose` are kept in `serverMessage` and `purpose`.
+ */
+export class FreshSignInRequiredError extends Error {
+  readonly serverMessage: string | null;
+  readonly purpose: string | null;
+
+  constructor(serverMessage: string | null = null, purpose: string | null = null) {
+    super('fresh_sign_in_required');
+    this.name = 'FreshSignInRequiredError';
+    this.serverMessage = serverMessage;
+    this.purpose = purpose;
+  }
+}
+
 async function assertPasskeyResponse(response: Response, fallback: string): Promise<void> {
   if (response.ok) return;
-  const result = await response.json().catch(() => null) as { error?: unknown; message?: unknown } | null;
+  const result = await response.json().catch(() => null) as { error?: unknown; message?: unknown; purpose?: unknown } | null;
   if (response.status === 423 && result?.error === 'password_confirmation_required') {
     throw new PasswordConfirmationRequiredError();
+  }
+  if (response.status === 403 && result?.error === 'fresh_sign_in_required') {
+    throw new FreshSignInRequiredError(
+      typeof result.message === 'string' && result.message !== '' ? result.message : null,
+      typeof result.purpose === 'string' ? result.purpose : null,
+    );
   }
   const message = typeof result?.error === 'string' ? result.error : typeof result?.message === 'string' ? result.message : fallback;
   throw new Error(message);

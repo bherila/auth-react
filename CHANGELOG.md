@@ -3,6 +3,16 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
+## Unreleased
+
+- `PasskeySection` accepts `signInAgain` (`{ href, label?, message? }`). With it, a 423
+  `password_confirmation_required` or a 403 `fresh_sign_in_required` on add or remove shows
+  a "Sign in again" link in a status region instead of the inline password or passkey
+  confirmation, and nothing is retried. The 403's `message` is shown when present. A new
+  `disabled` prop turns off adding and removing while the list still loads. Without these
+  props nothing changes. `PasskeySectionProps` and `PasskeySignInAgain` are now exported,
+  and the passkey helpers throw the new `FreshSignInRequiredError` for that 403.
+
 ## 0.10.1
 
 - `ViewAsBanner` now reads "You're viewing as …". It says "Read-only: nothing you do here is
