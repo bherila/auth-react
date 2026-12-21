@@ -69,7 +69,7 @@ describe('AppSwitcher', () => {
     fireEvent.click(trigger());
     expect(screen.getByRole('navigation').id).toBe(trigger().getAttribute('aria-controls'));
     expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
-      ...applications.map((a) => a.url), providerUrl + 'applications', providerUrl + 'settings',
+      ...applications.map((a) => a.url), providerUrl + 'applications?from=notes', providerUrl + 'settings?from=notes',
     ]);
     expect(screen.getByRole('link', { name: 'Notes' }).getAttribute('aria-current')).toBe('true');
     expect(screen.getByRole('link', { name: 'Calendar' }).hasAttribute('aria-current')).toBe(false);

@@ -44,6 +44,11 @@ function providerLinks({ providerUrl, launcherPath = '/applications', accountPat
   }
 }
 
+/** Tells the provider which application the person left, for its "Back to …" link; never a URL. */
+function fromApplication(href: string, currentAppKey: string | undefined): string {
+  return typeof currentAppKey === 'string' && currentAppKey !== '' ? `${href}?from=${encodeURIComponent(currentAppKey)}` : href;
+}
+
 /** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
 export function AppSwitcher({ config, ...props }: AppSwitcherProps) {
   const links = config && providerLinks(config);
@@ -158,10 +163,10 @@ function SwitcherPanel({
               ))}
             </ul>
           )}
-          <a href={links.launcher} referrerPolicy="no-referrer" className={linkStyle}>
+          <a href={fromApplication(links.launcher, currentAppKey)} referrerPolicy="no-referrer" className={linkStyle}>
             <ArrowUpRight aria-hidden="true" size={16} />{text.all}
           </a>
-          <a href={links.account} referrerPolicy="no-referrer" className={linkStyle}>
+          <a href={fromApplication(links.account, currentAppKey)} referrerPolicy="no-referrer" className={linkStyle}>
             <UserRound aria-hidden="true" size={16} />{text.account}
           </a>
         </nav>

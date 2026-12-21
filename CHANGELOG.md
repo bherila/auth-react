@@ -12,6 +12,8 @@ and on the GitHub releases page.
   `disabled` prop turns off adding and removing while the list still loads. Without these
   props nothing changes. `PasskeySectionProps` and `PasskeySignInAgain` are now exported,
   and the passkey helpers throw the new `FreshSignInRequiredError` for that 403.
+- `AppSwitcher` adds `?from=<currentAppKey>` to its All applications and Account links, so
+  the provider can offer "Back to {application}". Only the key is sent, never a URL.
 
 ## 0.10.1
 

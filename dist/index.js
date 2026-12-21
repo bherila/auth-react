@@ -3446,6 +3446,10 @@ function providerLinks({ providerUrl, launcherPath = "/applications", accountPat
 		return null;
 	}
 }
+/** Tells the provider which application the person left, for its "Back to …" link; never a URL. */
+function fromApplication(href, currentAppKey) {
+	return typeof currentAppKey === "string" && currentAppKey !== "" ? `${href}?from=${encodeURIComponent(currentAppKey)}` : href;
+}
 /** A disclosure of ordinary links. Navigation lets each destination handle its own sign-in. */
 function AppSwitcher({ config, ...props }) {
 	const links = config && providerLinks(config);
@@ -3594,7 +3598,7 @@ function SwitcherPanel({ links, applications, artwork, components, currentAppKey
 					}) }, app.key + ":" + index))
 				}),
 				/* @__PURE__ */ jsxs("a", {
-					href: links.launcher,
+					href: fromApplication(links.launcher, currentAppKey),
 					referrerPolicy: "no-referrer",
 					className: linkStyle,
 					children: [/* @__PURE__ */ jsx(ArrowUpRight, {
@@ -3603,7 +3607,7 @@ function SwitcherPanel({ links, applications, artwork, components, currentAppKey
 					}), text.all]
 				}),
 				/* @__PURE__ */ jsxs("a", {
-					href: links.account,
+					href: fromApplication(links.account, currentAppKey),
 					referrerPolicy: "no-referrer",
 					className: linkStyle,
 					children: [/* @__PURE__ */ jsx(UserRound, {

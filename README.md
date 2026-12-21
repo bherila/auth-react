@@ -57,7 +57,8 @@ export function AccountLinks({ switcher }: { switcher: AppSwitcherConfig | null 
 The minimum configuration is `{ providerUrl: 'https://identity.example.test' }`.
 The panel always links to **All applications** and **Account and security**. It uses
 `/applications` and `/settings` under the configured provider base, including any mount
-path. Override `launcherPath` or `accountPath` for other routes. Use a trusted deployment
+path. Override `launcherPath` or `accountPath` for other routes. With `currentAppKey`, both
+links carry `?from=<key>`, so the provider can offer a link back to this application. Use a trusted deployment
 setting for the HTTPS base. Loopback HTTP is supported for development.
 
 Pass the provider's sign-in snapshot as `applications` for one-click tiles. Each entry
