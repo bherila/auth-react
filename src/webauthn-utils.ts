@@ -1,4 +1,5 @@
 import { throwIfAborted } from './abort-utils';
+import { safeRedirectUrl } from './auth-request';
 import type { AuthEndpointConfig, AuthJsonResponse } from './types';
 
 export function getCsrfToken(explicitToken?: string): string {
@@ -166,7 +167,8 @@ export async function authenticateWithPasskey({ endpoints = {}, mediation, signa
 
   return {
     result,
-    redirectUrl: result.redirect || '/',
+    // Callers navigate to this. Keep the server's own spelling (a relative path stays relative).
+    redirectUrl: safeRedirectUrl(result.redirect) === null ? '/' : result.redirect,
   };
 }
 

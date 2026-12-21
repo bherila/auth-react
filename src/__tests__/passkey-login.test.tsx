@@ -26,7 +26,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function mockBrowser() {
+function mockBrowser(redirect: unknown = '/signed-in') {
   const requests: Array<{
     options: CredentialRequestOptions;
     resolve: (credential: Credential) => void;
@@ -51,7 +51,7 @@ function mockBrowser() {
   const fetchMock = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => new Response(
     JSON.stringify(String(url).endsWith('/options')
       ? { challenge: 'AA', allowCredentials: [] }
-      : { success: true, redirect: '/signed-in' }),
+      : { success: true, redirect }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
   ));
   vi.stubGlobal('fetch', fetchMock);
@@ -75,6 +75,42 @@ function mockBrowser() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe('passkey sign-in redirects', () => {
+  it.each([
+    ['/signed-in', '/signed-in'],
+    ['https://id.example.test/continue?return=1', 'https://id.example.test/continue?return=1'],
+    ['javascript:alert(1)', '/'],
+    [' JAVASCRIPT:alert(1)', '/'],
+    ['data:text/html,hi', '/'],
+    ['', '/'],
+    [null, '/'],
+    [42, '/'],
+  ])('reads a server redirect of %j as %j', async (redirect, expected) => {
+    const browser = mockBrowser(redirect);
+    const onSuccess = vi.fn();
+    render(<PasskeyLoginButton components={{ Button: components.Button }} onSuccess={onSuccess} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+    await browser.succeed(0);
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expected, expect.objectContaining({ success: true })));
+  });
+
+  it.each(['button', 'autofill'] as const)('never navigates to a script URL from the %s', async (path) => {
+    const location = { href: 'https://app.example.test/login' };
+    vi.stubGlobal('location', location);
+    const browser = mockBrowser('javascript:alert(1)');
+    if (path === 'button') {
+      render(<PasskeyLoginButton components={{ Button: components.Button }} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in with Passkey' }));
+    } else {
+      render(<LoginForm components={components} enablePasskeys enablePasskeyAutofill />);
+    }
+    await waitFor(() => expect(browser.get).toHaveBeenCalledOnce());
+    await browser.succeed(0);
+    await waitFor(() => expect(location.href).toBe('/'));
+  });
 });
 
 describe('coordinated passkey login', () => {

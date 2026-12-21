@@ -115,7 +115,7 @@ async function authenticateWithPasskey({ endpoints = {}, mediation, signal, reme
 	if (!authRes.ok) throw new Error(result.error || result.message || "Authentication failed");
 	return {
 		result,
-		redirectUrl: result.redirect || "/"
+		redirectUrl: safeRedirectUrl(result.redirect) === null ? "/" : result.redirect
 	};
 }
 var PasswordConfirmationRequiredError = class extends Error {
