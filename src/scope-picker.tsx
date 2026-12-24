@@ -108,6 +108,7 @@ const boxStyle: React.CSSProperties = { margin: 0, minWidth: 0, border: '1px sol
 export function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected, onChange, components }: ScopePickerProps) {
   const { Checkbox, Button, Badge, Alert } = resolveAuthComponents(components);
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
+  const notes = React.useId();
 
   const catalog = React.useMemo(() => scopes.map((scope) => scope.id), [scopes]);
   const closed = React.useMemo(() => closeImplications(restrictImplications(implications, new Set(catalog))), [implications, catalog]);
@@ -133,7 +134,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
   const renderRow = (scope: ApiCredentialScope, grouped: boolean) => {
     const id = `${idPrefix}-${scope.id}`;
     const needers = neededBy(scope.id, selected, closed);
-    const noteId = `${id}-needed`;
+    const noteId = `${notes}${scope.id}`;
     const row = (
       <label key={scope.id} htmlFor={id} style={grouped ? { ...touchRow, cursor: 'pointer' } : { overflowWrap: 'anywhere' }}>
         {Checkbox ? (

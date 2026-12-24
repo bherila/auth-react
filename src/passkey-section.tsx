@@ -126,12 +126,13 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
     setSignInNotice(serverMessage || signInAgain?.message || defaultSignInAgainMessage(kind));
   }
 
-  async function runAction(action: PasskeyAction, method?: 'password' | 'passkey') {
+  async function runAction(action: PasskeyAction, method?: 'password' | 'passkey', activated?: HTMLElement) {
     if (disabled) return;
     if (operation.current && !operation.current.signal.aborted) return;
     const controller = new AbortController();
     operation.current = controller;
-    if (!method) trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Not document.activeElement: Safari does not focus a button that is clicked.
+    if (activated) trigger.current = activated;
     const submittedPassword = password;
     setPassword('');
     setConfirmationError('');
@@ -246,7 +247,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
                   <div className="font-medium">{passkey.name}</div>
                   <div className="text-sm text-muted-foreground">{new Date(passkey.created_at).toLocaleDateString()}</div>
                 </div>
-                <Button type="button" variant="ghost" size="icon" aria-label={`Delete passkey “${passkey.name}”`} disabled={disabled || !!busy || !!pending} onClick={() => void runAction({ kind: 'remove', passkey, url: deleteUrl(passkey.id) })}>
+                <Button type="button" variant="ghost" size="icon" aria-label={`Delete passkey “${passkey.name}”`} disabled={disabled || !!busy || !!pending} onClick={(event) => void runAction({ kind: 'remove', passkey, url: deleteUrl(passkey.id) }, undefined, event.currentTarget)}>
                   <Trash2 aria-hidden="true" />
                 </Button>
               </div>
@@ -260,7 +261,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
               <Label htmlFor="passkey-name">Passkey name</Label>
               <Input id="passkey-name" value={pendingName} disabled={disabled} onChange={(event) => setPendingName(event.target.value)} placeholder={getDefaultPasskeyName()} />
             </div>
-            <Button type="button" className="self-end" variant="outline" disabled={disabled || !!busy || !!pending} onClick={() => void runAction({ kind: 'register' })}>
+            <Button type="button" className="self-end" variant="outline" disabled={disabled || !!busy || !!pending} onClick={(event) => void runAction({ kind: 'register' }, undefined, event.currentTarget)}>
               <Plus aria-hidden="true" />
               {busy === 'register' ? 'Registering...' : 'Add Passkey'}
             </Button>

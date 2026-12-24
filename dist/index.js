@@ -843,12 +843,13 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 	const [values, setValues] = React.useState(() => Object.fromEntries(fields.map((field) => [field.name, initialSignupValue(field, initialValues)])));
 	const [fieldErrors, setFieldErrors] = React.useState(errors);
 	const [loading, setLoading] = React.useState(false);
+	const noteId = React.useId();
 	const form = React.useRef(null);
 	const refused = React.useRef(false);
 	React.useEffect(() => {
 		if (!refused.current) return;
 		refused.current = false;
-		form.current?.querySelector("[aria-invalid=\"true\"]")?.focus();
+		form.current?.querySelector("[aria-invalid=\"true\"]:not([type=\"hidden\"])")?.focus();
 	}, [fieldErrors]);
 	async function onSubmit(event) {
 		setLoading(true);
@@ -887,12 +888,12 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 				name: "_token",
 				value: getCsrfToken(endpoints.csrfToken)
 			}) : null,
-			fields.map((field) => {
+			fields.map((field, position) => {
 				if (field.hiddenWhen?.(values)) return null;
 				const error = fieldErrors[field.name]?.[0];
 				const value = values[field.name];
-				const helpId = `signup-${field.name}-help`;
-				const errorId = `signup-${field.name}-error`;
+				const helpId = `${noteId}help-${position}`;
+				const errorId = `${noteId}error-${position}`;
 				const describedBy = [field.helpText ? helpId : null, error ? errorId : null].filter(Boolean).join(" ") || void 0;
 				if (field.type === "checkbox") return /* @__PURE__ */ jsxs("div", {
 					className: field.containerClassName ?? "space-y-1",
@@ -1021,6 +1022,7 @@ function PasswordResetRequestForm({ endpoints = {}, components, onSuccess, onErr
 }
 function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onSubmitStart, submitClassName, token: initialToken = "", email: initialEmail = "", idPrefix = "reset-password", minPasswordLength, validatePasswordConfirmation = false, passwordLabel = "Password", passwordConfirmationLabel = "Confirm Password", passwordHelpText }) {
 	const { Button, Input, Label } = resolveAuthComponents(components);
+	const helpId = React.useId();
 	const [email, setEmail] = React.useState(initialEmail);
 	const [token, setToken] = React.useState(initialToken);
 	const [password, setPassword] = React.useState("");
@@ -1088,7 +1090,7 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 					}),
 					/* @__PURE__ */ jsx(Input, {
 						id: idPrefix,
-						"aria-describedby": passwordHelpText ? `${idPrefix}-help` : void 0,
+						"aria-describedby": passwordHelpText ? helpId : void 0,
 						type: "password",
 						autoComplete: "new-password",
 						minLength: minPasswordLength,
@@ -1097,7 +1099,7 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 						onChange: (event) => setPassword(event.target.value)
 					}),
 					passwordHelpText ? /* @__PURE__ */ jsx("p", {
-						id: `${idPrefix}-help`,
+						id: helpId,
 						className: "text-xs text-muted-foreground",
 						children: passwordHelpText
 					}) : null
@@ -1361,12 +1363,12 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 	function showSignInAgain(kind, serverMessage) {
 		setSignInNotice(serverMessage || signInAgain?.message || defaultSignInAgainMessage(kind));
 	}
-	async function runAction(action, method) {
+	async function runAction(action, method, activated) {
 		if (disabled) return;
 		if (operation.current && !operation.current.signal.aborted) return;
 		const controller = new AbortController();
 		operation.current = controller;
-		if (!method) trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		if (activated) trigger.current = activated;
 		const submittedPassword = password;
 		setPassword("");
 		setConfirmationError("");
@@ -1506,11 +1508,11 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 						size: "icon",
 						"aria-label": `Delete passkey “${passkey.name}”`,
 						disabled: disabled || !!busy || !!pending,
-						onClick: () => void runAction({
+						onClick: (event) => void runAction({
 							kind: "remove",
 							passkey,
 							url: deleteUrl(passkey.id)
-						}),
+						}, void 0, event.currentTarget),
 						children: /* @__PURE__ */ jsx(Trash2, { "aria-hidden": "true" })
 					})]
 				}, passkey.id))
@@ -1534,7 +1536,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 					className: "self-end",
 					variant: "outline",
 					disabled: disabled || !!busy || !!pending,
-					onClick: () => void runAction({ kind: "register" }),
+					onClick: (event) => void runAction({ kind: "register" }, void 0, event.currentTarget),
 					children: [/* @__PURE__ */ jsx(Plus, { "aria-hidden": "true" }), busy === "register" ? "Registering..." : "Add Passkey"]
 				})]
 			}) : null,
@@ -1784,6 +1786,7 @@ const boxStyle = {
 function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected, onChange, components }) {
 	const { Checkbox, Button, Badge, Alert } = resolveAuthComponents(components);
 	const [open, setOpen] = React.useState({});
+	const notes = React.useId();
 	const catalog = React.useMemo(() => scopes.map((scope) => scope.id), [scopes]);
 	const closed = React.useMemo(() => closeImplications(restrictImplications(implications, new Set(catalog))), [implications, catalog]);
 	const layout = React.useMemo(() => resolveGroups(scopes, groups), [scopes, groups]);
@@ -1801,7 +1804,7 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 	const renderRow = (scope, grouped) => {
 		const id = `${idPrefix}-${scope.id}`;
 		const needers = neededBy(scope.id, selected, closed);
-		const noteId = `${id}-needed`;
+		const noteId = `${notes}${scope.id}`;
 		const row = /* @__PURE__ */ jsxs("label", {
 			htmlFor: id,
 			style: grouped ? {
@@ -2749,6 +2752,7 @@ function CopyButton({ text, label, components }) {
 		type: "button",
 		"aria-label": `${state === "copied" ? "Copied" : "Copy"} ${label}`,
 		onClick: async () => {
+			setState("idle");
 			if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
 				setState("failed");
 				return;

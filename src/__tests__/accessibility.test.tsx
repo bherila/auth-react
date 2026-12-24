@@ -95,6 +95,12 @@ describe('ApiCredentialsSection accessibility', () => {
     const statuses = screen.getAllByRole('status').map((status) => status.textContent);
     expect(statuses).toContain('API token copied');
     expect(statuses.join()).not.toContain('synthetic-secret');
+
+    // A second copy empties the announcement before it is made again.
+    const region = screen.getAllByRole('status').find((status) => status.textContent === 'API token copied')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Copied API token' }));
+    expect(region.textContent).toBe('');
+    await waitFor(() => expect(region.textContent).toBe('API token copied'));
   });
 
   it('sets the heading level', async () => {
@@ -145,6 +151,16 @@ describe('PasskeySection accessibility', () => {
     fireEvent.click(cancel);
     expect(document.activeElement).toBe(button);
   });
+
+  it('returns to the button that was clicked without being focused, as in Safari', async () => {
+    serve(true);
+    render(<PasskeySection components={components} />);
+    const button = await screen.findByRole('button', { name: 'Delete passkey “Laptop”' });
+    fireEvent.click(button);
+    await screen.findByRole('group', { name: 'Confirm your identity' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(button);
+  });
 });
 
 it('announces a failed passkey sign-in', async () => {
@@ -155,11 +171,12 @@ it('announces a failed passkey sign-in', async () => {
 });
 
 it('ties sign-up errors and help to their fields and focuses the first refused one', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json(422, { message: 'Invalid', errors: { email: ['Already used.'], terms: ['Required.'] } })));
+  vi.stubGlobal('fetch', vi.fn(async () => json(422, { message: 'Invalid', errors: { plan: ['Unknown.'], email: ['Already used.'], terms: ['Required.'] } })));
   render(
     <SignupForm
       components={components}
       fields={[
+        { name: 'plan', label: 'Plan', type: 'hidden' },
         { name: 'name', label: 'Name' },
         { name: 'email', label: 'Email', helpText: 'We send a code here.' },
         { name: 'terms', label: 'Terms', type: 'checkbox' },
@@ -185,12 +202,12 @@ it('gives an injected checkbox the "needed by" note', () => {
   render(
     <ScopePicker
       idPrefix="scope"
-      scopes={[{ id: 'read', description: 'Read' }, { id: 'write', description: 'Write' }]}
+      scopes={[{ id: 'read-needed', description: 'Similar id' }, { id: 'read', description: 'Read' }, { id: 'write', description: 'Write' }]}
       implications={{ write: ['read'] }}
       selected={['read', 'write']}
       onChange={() => undefined}
       components={{ ...components, Checkbox: ({ onCheckedChange: _change, checked, ...props }) => <span role="checkbox" aria-checked={checked} {...props} /> }}
     />,
   );
-  expect(described(screen.getAllByRole('checkbox')[0])).toBe('needed by write');
+  expect(described(screen.getAllByRole('checkbox')[1])).toBe('needed by write');
 });

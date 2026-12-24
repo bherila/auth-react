@@ -584,6 +584,8 @@ function CopyButton({ text, label, components }: { text: string; label: string; 
         type="button"
         aria-label={`${state === 'copied' ? 'Copied' : 'Copy'} ${label}`}
         onClick={async () => {
+          // Emptied first, so that a repeated copy is announced again.
+          setState('idle');
           // "Copied" only when the clipboard really took it: a one-time secret
           // dismissed on a false success is gone for good.
           if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {

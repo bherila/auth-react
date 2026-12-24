@@ -332,13 +332,14 @@ export function SignupForm({
   ));
   const [fieldErrors, setFieldErrors] = React.useState<AuthValidationErrors>(errors);
   const [loading, setLoading] = React.useState(false);
+  const noteId = React.useId();
   const form = React.useRef<HTMLFormElement>(null);
   const refused = React.useRef(false);
 
   React.useEffect(() => {
     if (!refused.current) return;
     refused.current = false;
-    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not([type="hidden"])')?.focus();
   }, [fieldErrors]);
 
   async function onSubmit(event: React.FormEvent) {
@@ -379,13 +380,13 @@ export function SignupForm({
       <CardContent>
         <form ref={form} className="space-y-4" method={submitMode === 'native' ? 'POST' : undefined} action={endpoints.signup ?? '/register'} onSubmit={(event) => void onSubmit(event)}>
           {submitMode === 'native' ? <input type="hidden" name="_token" value={getCsrfToken(endpoints.csrfToken)} /> : null}
-          {fields.map((field) => {
+          {fields.map((field, position) => {
             if (field.hiddenWhen?.(values)) return null;
 
             const error = fieldErrors[field.name]?.[0];
             const value = values[field.name];
-            const helpId = `signup-${field.name}-help`;
-            const errorId = `signup-${field.name}-error`;
+            const helpId = `${noteId}help-${position}`;
+            const errorId = `${noteId}error-${position}`;
             const describedBy = [field.helpText ? helpId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
 
             if (field.type === 'checkbox') {
@@ -496,6 +497,7 @@ export function ResetPasswordForm({
   passwordConfirmationLabel = 'Confirm Password', passwordHelpText,
 }: ResetPasswordFormProps) {
   const { Button, Input, Label } = resolveAuthComponents(components);
+  const helpId = React.useId();
   const [email, setEmail] = React.useState(initialEmail);
   const [token, setToken] = React.useState(initialToken);
   const [password, setPassword] = React.useState('');
@@ -543,8 +545,8 @@ export function ResetPasswordForm({
       </div>
       <div className="space-y-1">
         <Label htmlFor={idPrefix}>{passwordLabel}</Label>
-        <Input id={idPrefix} aria-describedby={passwordHelpText ? `${idPrefix}-help` : undefined} type="password" autoComplete="new-password" minLength={minPasswordLength} required value={password} onChange={(event) => setPassword(event.target.value)} />
-        {passwordHelpText ? <p id={`${idPrefix}-help`} className="text-xs text-muted-foreground">{passwordHelpText}</p> : null}
+        <Input id={idPrefix} aria-describedby={passwordHelpText ? helpId : undefined} type="password" autoComplete="new-password" minLength={minPasswordLength} required value={password} onChange={(event) => setPassword(event.target.value)} />
+        {passwordHelpText ? <p id={helpId} className="text-xs text-muted-foreground">{passwordHelpText}</p> : null}
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${idPrefix}-confirmation`}>{passwordConfirmationLabel}</Label>
