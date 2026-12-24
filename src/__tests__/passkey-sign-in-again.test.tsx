@@ -54,7 +54,7 @@ function setup({ register = 'none', remove = 'none' }: { register?: Refusal; rem
 }
 
 const addButton = () => screen.getByRole('button', { name: 'Add Passkey' }) as HTMLButtonElement;
-const deleteButton = () => screen.getByRole('button', { name: 'Delete passkey' }) as HTMLButtonElement;
+const deleteButton = () => screen.getByRole('button', { name: /^Delete passkey/ }) as HTMLButtonElement;
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

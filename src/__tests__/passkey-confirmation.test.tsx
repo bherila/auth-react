@@ -192,7 +192,7 @@ describe('passkey removal confirmation', () => {
   async function remove(options: Parameters<typeof setup>[0] = {}) {
     const fixture = setup({ prefix: '/identity', removal: true, ...options });
     const view = await fixture.page();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete passkey' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete passkey “Old key”' }));
     return { ...fixture, view, deletes: () => fixture.requests.filter(({ init }) => init?.method === 'DELETE') };
   }
 
@@ -268,7 +268,7 @@ describe('passkey removal confirmation', () => {
     const fixture = setup({ removal: true });
     await fixture.page();
     fixture.fetchMock.mockResolvedValueOnce(json({ error: 'unrelated' }, 423));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete passkey' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete passkey “Old key”' }));
     await waitFor(() => expect(fixture.error).toHaveBeenCalledWith('passkeys', 'Failed to delete passkey'));
     expect(screen.queryByRole('group', { name: 'Confirm your identity' })).toBeNull();
     expect(screen.getByText('Old key')).toBeTruthy();

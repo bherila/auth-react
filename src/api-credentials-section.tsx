@@ -1,9 +1,11 @@
 import * as React from 'react';
 
 import { resolveAuthComponents } from './components';
+import { isFocusLost } from './focus';
 import { ScopePicker, type ApiCredentialScopeGroup, type ApiCredentialScopePreset } from './scope-picker';
 import type { ScopeImplications } from './scope-selection';
 import type { AuthComponentInput } from './types';
+import { VISUALLY_HIDDEN } from './visually-hidden';
 import { getCsrfToken } from './webauthn-utils';
 
 export interface ApiCredentialScope {
@@ -99,6 +101,8 @@ export interface ApiCredentialsSectionProps {
    * narrower containers stack them.
    */
   layout?: 'stacked' | 'columns';
+  /** The level of the "API tokens" and "OAuth apps" headings, to fit the page's outline. Defaults to 3. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6;
 }
 
 /**
@@ -110,7 +114,7 @@ export interface ApiCredentialsSectionProps {
  * in this component's memory; afterwards only the lists are reloaded, so it is
  * never part of page props or browser history.
  */
-export function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, request, onSuccess, onError, layout = 'stacked' }: ApiCredentialsSectionProps) {
+export function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, request, onSuccess, onError, layout = 'stacked', headingLevel = 3 }: ApiCredentialsSectionProps) {
   const { Card, CardContent, CardDescription, CardHeader, CardTitle } = resolveAuthComponents(components);
   const [index, setIndex] = React.useState<ApiCredentialIndex | null>(null);
   // Every secret not yet dismissed. A second creation must never replace a
@@ -174,7 +178,7 @@ export function ApiCredentialsSection({ indexUrl, components, links = [], csrfTo
     );
   }, []);
 
-  const shared = { components, csrfToken, request, onError, onSuccess, removeLocally };
+  const shared = { components, csrfToken, request, onError, onSuccess, removeLocally, headingLevel };
 
   return (
     <Card>
@@ -235,6 +239,7 @@ export function ApiCredentialsSection({ indexUrl, components, links = [], csrfTo
 interface SectionProps {
   index: ApiCredentialIndex;
   removeLocally: (list: 'tokens' | 'apps', id: string) => void;
+  headingLevel: 2 | 3 | 4 | 5 | 6;
   components: AuthComponentInput;
   csrfToken?: string;
   request?: ApiCredentialRequest;
@@ -244,7 +249,8 @@ interface SectionProps {
   onError?: (field: string, message: string) => void;
 }
 
-function TokenSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally }: SectionProps) {
+function TokenSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally, headingLevel }: SectionProps) {
+  const Heading = `h${headingLevel}` as const;
   const { Button, Input, Label, RadioGroup } = resolveAuthComponents(components);
   const [name, setName] = React.useState('');
   const [scopes, setScopes] = React.useState<string[]>([]);
@@ -286,6 +292,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
   }
 
   const [pending, setPending] = React.useState<string[]>([]);
+  const [list, keepFocus] = useListFocus(index.tokens);
 
   async function revoke(token: ApiCredentialToken) {
     if (pending.includes(token.id)) {
@@ -303,6 +310,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
       return;
     }
     setError(null);
+    keepFocus();
     removeLocally('tokens', token.id);
     onSuccess?.('API token revoked.');
     await reload();
@@ -311,7 +319,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 
   return (
     <section style={{ display: 'grid', gap: '0.75rem', minWidth: 0 }}>
-      <h3>API tokens</h3>
+      <Heading>API tokens</Heading>
       {index.issue_token_href !== null && (
         <form onSubmit={create} style={{ display: 'grid', gap: '0.75rem', minWidth: 0 }}>
           <div style={{ display: 'grid', gap: '0.25rem' }}>
@@ -354,13 +362,13 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
         </form>
       )}
       {error !== null && <p role="alert">{error}</p>}
-      <ul style={{ display: 'grid', gap: '0.5rem', listStyle: 'none', padding: 0, margin: 0, minWidth: 0 }}>
+      <ul ref={list} tabIndex={-1} role="list" aria-label="API tokens" style={{ display: 'grid', gap: '0.5rem', listStyle: 'none', padding: 0, margin: 0, minWidth: 0 }}>
         {index.tokens.map((token) => (
           <li key={token.id} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <strong>{token.name}</strong> · {token.scopes.join(', ')}
             {token.connection === true && <> · MCP connection</>}
             {token.expires_at !== null && <> · expires {new Date(token.expires_at).toLocaleString()}</>}{' '}
-            <Button type="button" disabled={pending.includes(token.id)} onClick={() => void revoke(token)}>
+            <Button type="button" aria-label={`Revoke ${token.name}`} disabled={pending.includes(token.id)} onClick={() => void revoke(token)}>
               Revoke
             </Button>
           </li>
@@ -370,7 +378,8 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
   );
 }
 
-function AppSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally }: SectionProps) {
+function AppSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally, headingLevel }: SectionProps) {
+  const Heading = `h${headingLevel}` as const;
   const { Button, Input, Label, Textarea, RadioGroup } = resolveAuthComponents(components);
   const [name, setName] = React.useState('');
   const [redirects, setRedirects] = React.useState('');
@@ -413,6 +422,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
   }
 
   const [pending, setPending] = React.useState<string[]>([]);
+  const [list, keepFocus] = useListFocus(index.apps);
 
   async function remove(app: ApiCredentialApp) {
     if (pending.includes(app.id)) {
@@ -428,6 +438,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
       return;
     }
     setError(null);
+    keepFocus();
     removeLocally('apps', app.id);
     onSuccess?.('OAuth app deleted and its tokens revoked.');
     await reload();
@@ -436,7 +447,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 
   return (
     <section style={{ display: 'grid', gap: '0.75rem', minWidth: 0 }}>
-      <h3>OAuth apps</h3>
+      <Heading>OAuth apps</Heading>
       {index.register_app_href !== null && (
         <form onSubmit={register} style={{ display: 'grid', gap: '0.75rem', minWidth: 0 }}>
           <div style={{ display: 'grid', gap: '0.25rem' }}>
@@ -494,7 +505,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
         </form>
       )}
       {error !== null && <p role="alert">{error}</p>}
-      <ul style={{ display: 'grid', gap: '0.5rem', listStyle: 'none', padding: 0, margin: 0, minWidth: 0 }}>
+      <ul ref={list} tabIndex={-1} role="list" aria-label="OAuth apps" style={{ display: 'grid', gap: '0.5rem', listStyle: 'none', padding: 0, margin: 0, minWidth: 0 }}>
         {index.apps.map((app) => (
           <li key={app.id} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <strong>{app.name}</strong> · client ID <code>{app.id}</code> · {app.confidential ? 'confidential' : 'public'}
@@ -502,7 +513,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
             {app.redirect_uris.join(', ')}
             <br />
             May request: {app.scopes.join(', ')}{' '}
-            <Button type="button" disabled={pending.includes(app.id)} onClick={() => void remove(app)}>
+            <Button type="button" aria-label={`Delete ${app.name}`} disabled={pending.includes(app.id)} onClick={() => void remove(app)}>
               Delete
             </Button>
           </li>
@@ -510,6 +521,19 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
       </ul>
     </section>
   );
+}
+
+/** After a row is removed with its focused button, moves the focus to the list instead of losing it. */
+function useListFocus(rows: readonly unknown[]) {
+  const list = React.useRef<HTMLUListElement>(null);
+  const removed = React.useRef(false);
+  React.useEffect(() => {
+    if (!removed.current) return;
+    removed.current = false;
+    if (isFocusLost()) list.current?.focus();
+  }, [rows]);
+
+  return [list, () => { removed.current = true; }] as const;
 }
 
 function IssuedNotice({
@@ -531,8 +555,8 @@ function IssuedNotice({
         ];
 
   return (
-    <div role="status" style={{ display: 'grid', gap: '0.5rem', minWidth: 0 }}>
-      <p style={{ overflowWrap: 'anywhere' }}>
+    <div style={{ display: 'grid', gap: '0.5rem', minWidth: 0 }}>
+      <p role="status" style={{ overflowWrap: 'anywhere' }}>
         {issued.kind === 'token' ? `API token “${issued.name}” created.` : `OAuth app “${issued.name}” registered.`} Copy it now: it
         will not be shown again.
       </p>
@@ -558,8 +582,10 @@ function CopyButton({ text, label, components }: { text: string; label: string; 
     <>
       <Button
         type="button"
-        aria-label={`Copy ${label}`}
+        aria-label={`${state === 'copied' ? 'Copied' : 'Copy'} ${label}`}
         onClick={async () => {
+          // Emptied first, so that a repeated copy is announced again.
+          setState('idle');
           // "Copied" only when the clipboard really took it: a one-time secret
           // dismissed on a false success is gone for good.
           if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
@@ -577,7 +603,11 @@ function CopyButton({ text, label, components }: { text: string; label: string; 
       >
         {state === 'copied' ? 'Copied' : 'Copy'}
       </Button>
-      {state === 'failed' && <span role="status"> Copying is unavailable here; select the text and copy it manually.</span>}
+      {/* Always present, so that screen readers announce what is put in it. */}
+      <span role="status">
+        {state === 'copied' && <span style={VISUALLY_HIDDEN}>{label} copied</span>}
+        {state === 'failed' && ' Copying is unavailable here; select the text and copy it manually.'}
+      </span>
     </>
   );
 }

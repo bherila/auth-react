@@ -108,6 +108,7 @@ const boxStyle: React.CSSProperties = { margin: 0, minWidth: 0, border: '1px sol
 export function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected, onChange, components }: ScopePickerProps) {
   const { Checkbox, Button, Badge, Alert } = resolveAuthComponents(components);
   const [open, setOpen] = React.useState<Record<string, boolean>>({});
+  const notes = React.useId();
 
   const catalog = React.useMemo(() => scopes.map((scope) => scope.id), [scopes]);
   const closed = React.useMemo(() => closeImplications(restrictImplications(implications, new Set(catalog))), [implications, catalog]);
@@ -133,11 +134,11 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
   const renderRow = (scope: ApiCredentialScope, grouped: boolean) => {
     const id = `${idPrefix}-${scope.id}`;
     const needers = neededBy(scope.id, selected, closed);
-    const noteId = `${id}-needed`;
+    const noteId = `${notes}${scope.id}`;
     const row = (
       <label key={scope.id} htmlFor={id} style={grouped ? { ...touchRow, cursor: 'pointer' } : { overflowWrap: 'anywhere' }}>
         {Checkbox ? (
-          <Checkbox id={id} checked={chosen.has(scope.id)} onCheckedChange={(checked) => toggle(scope.id, checked)} />
+          <Checkbox id={id} checked={chosen.has(scope.id)} onCheckedChange={(checked) => toggle(scope.id, checked)} aria-describedby={needers.length > 0 ? noteId : undefined} />
         ) : (
           <input
             id={id}
@@ -241,7 +242,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
               (() => {
                 const content = (
                   <>
-                    <TriangleAlert aria-hidden="true" size={16} style={{ flex: 'none', marginTop: 2 }} />
+                    <TriangleAlert aria-hidden="true" size={16} style={{ flex: 'none', marginTop: 2, ...(Alert ? {} : { color: '#d97706' }) }} />
                     <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{warning}</span>
                   </>
                 );
@@ -250,7 +251,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
                 return Alert ? (
                   <Alert style={style}>{content}</Alert>
                 ) : (
-                  <p style={{ ...style, color: '#b45309' }}>{content}</p>
+                  <p style={style}>{content}</p>
                 );
               })()}
             <label htmlFor={parentId} style={{ ...touchRow, cursor: 'pointer' }}>

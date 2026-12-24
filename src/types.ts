@@ -81,6 +81,8 @@ export interface AuthCheckboxComponentProps {
   id: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /** The id of a note about this choice. Pass it to the element with the checkbox role. */
+  'aria-describedby'?: string;
 }
 
 /** A small inline label, e.g. a design-system `Badge`. */

@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import type { AuthComponentSet } from './types';
+import { VISUALLY_HIDDEN } from './visually-hidden';
 import { getCsrfToken } from './webauthn-utils';
 
 /**
@@ -118,10 +119,6 @@ export interface ViewAsBannerProps {
 
 /** The last stretch before the deadline, when the banner carries `data-ending-soon`. */
 const VIEW_AS_ENDING_SOON_MS = 2 * 60 * 1000;
-
-const VISUALLY_HIDDEN: React.CSSProperties = {
-  position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap',
-};
 
 function defaultFormatTime(deadline: Date): string {
   return deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

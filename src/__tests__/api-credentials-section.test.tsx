@@ -228,7 +228,7 @@ describe('ApiCredentialsSection', () => {
     expect(await screen.findByText(/unavailable right now/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create API token' })).toBeNull();
     expect(screen.getByText(/May request: items:read/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Delete / })).toBeTruthy();
   });
 
   it('describes ISO-8601 lifetimes', () => {
@@ -289,7 +289,7 @@ describe('ApiCredentialsSection', () => {
     );
     render(<ApiCredentialsSection indexUrl="/i" components={components} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Revoke / }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('Your session has expired');
   });
@@ -306,7 +306,7 @@ describe('ApiCredentialsSection', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<ApiCredentialsSection indexUrl="/i" components={components} />);
 
-    const revoke = await screen.findByRole('button', { name: 'Revoke' });
+    const revoke = await screen.findByRole('button', { name: /^Revoke / });
     fireEvent.click(revoke);
     fireEvent.click(revoke);
     finish(json(200, { data: { revoked: true } }));
@@ -364,7 +364,7 @@ describe('ApiCredentialsSection', () => {
     );
     render(<ApiCredentialsSection indexUrl="/i" components={components} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Revoke / }));
 
     await waitFor(() => expect(screen.queryByText('Gone soon')).toBeNull());
   });
@@ -386,7 +386,7 @@ describe('ApiCredentialsSection', () => {
       }),
     );
     const { rerender } = render(<ApiCredentialsSection indexUrl="/old" components={components} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Revoke / }));
     rerender(<ApiCredentialsSection indexUrl="/new" components={components} />);
     await screen.findByText('List for /new');
 
