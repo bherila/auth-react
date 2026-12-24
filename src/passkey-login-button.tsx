@@ -76,7 +76,7 @@ export function PasskeyLoginButton({ endpoints = {}, components, className, disa
 
   return (
     <div className={className}>
-      {error ? <p className="mb-2 text-sm text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
       <Button type="button" variant="outline" className="w-full" disabled={disabled || loading} onClick={handlePasskeyLogin}>
         <KeyRound aria-hidden="true" />
         {loading ? 'Verifying...' : 'Sign in with Passkey'}

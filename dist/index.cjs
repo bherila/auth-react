@@ -633,6 +633,7 @@ function PasskeyLoginButton({ endpoints = {}, components, className, disabled = 
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className,
 		children: [error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+			role: "alert",
 			className: "mb-2 text-sm text-destructive",
 			children: error
 		}) : null, /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Button, {
@@ -867,6 +868,13 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 	const [values, setValues] = react.useState(() => Object.fromEntries(fields.map((field) => [field.name, initialSignupValue(field, initialValues)])));
 	const [fieldErrors, setFieldErrors] = react.useState(errors);
 	const [loading, setLoading] = react.useState(false);
+	const form = react.useRef(null);
+	const refused = react.useRef(false);
+	react.useEffect(() => {
+		if (!refused.current) return;
+		refused.current = false;
+		form.current?.querySelector("[aria-invalid=\"true\"]")?.focus();
+	}, [fieldErrors]);
 	async function onSubmit(event) {
 		setLoading(true);
 		if (submitMode === "native") return;
@@ -877,7 +885,10 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 			await onSuccess?.(result, values);
 			if (!onSuccess && result.redirect) window.location.href = result.redirect;
 		} catch (error) {
-			if (error instanceof AuthRequestError && error.result.errors && typeof error.result.errors === "object") setFieldErrors(error.result.errors);
+			if (error instanceof AuthRequestError && error.result.errors && typeof error.result.errors === "object") {
+				refused.current = true;
+				setFieldErrors(error.result.errors);
+			}
 			onError?.(error instanceof Error ? error.message : "Signup failed");
 		} finally {
 			setLoading(false);
@@ -890,6 +901,7 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 		}));
 	}
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardHeader, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardTitle, { children: title }), description ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardDescription, { children: description }) : null] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardContent, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
+		ref: form,
 		className: "space-y-4",
 		method: submitMode === "native" ? "POST" : void 0,
 		action: endpoints.signup ?? "/register",
@@ -904,6 +916,9 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 				if (field.hiddenWhen?.(values)) return null;
 				const error = fieldErrors[field.name]?.[0];
 				const value = values[field.name];
+				const helpId = `signup-${field.name}-help`;
+				const errorId = `signup-${field.name}-error`;
+				const describedBy = [field.helpText ? helpId : null, error ? errorId : null].filter(Boolean).join(" ") || void 0;
 				if (field.type === "checkbox") return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: field.containerClassName ?? "space-y-1",
 					children: [
@@ -916,14 +931,18 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 								value: "1",
 								checked: Boolean(value),
 								onChange: (event) => setValue(field.name, event.target.checked),
-								required: field.required
+								required: field.required,
+								"aria-invalid": Boolean(error),
+								"aria-describedby": describedBy
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: field.label })]
 						}),
 						field.helpText ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							id: helpId,
 							className: "text-xs text-muted-foreground",
 							children: field.helpText
 						}) : null,
 						error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							id: errorId,
 							className: "text-sm text-destructive",
 							children: error
 						}) : null
@@ -949,14 +968,17 @@ function SignupForm({ endpoints = {}, components, onSuccess, onError, fields = d
 							inputMode: field.inputMode,
 							className: field.className,
 							"aria-invalid": Boolean(error),
+							"aria-describedby": describedBy,
 							value: String(value ?? ""),
 							onChange: (event) => setValue(field.name, event.target.value)
 						}),
 						field.helpText ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							id: helpId,
 							className: "text-xs text-muted-foreground",
 							children: field.helpText
 						}) : null,
 						error ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							id: errorId,
 							className: "text-sm text-destructive",
 							children: error
 						}) : null
@@ -1091,6 +1113,7 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Input, {
 						id: idPrefix,
+						"aria-describedby": passwordHelpText ? `${idPrefix}-help` : void 0,
 						type: "password",
 						autoComplete: "new-password",
 						minLength: minPasswordLength,
@@ -1099,6 +1122,7 @@ function ResetPasswordForm({ endpoints = {}, components, onSuccess, onError, onS
 						onChange: (event) => setPassword(event.target.value)
 					}),
 					passwordHelpText ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						id: `${idPrefix}-help`,
 						className: "text-xs text-muted-foreground",
 						children: passwordHelpText
 					}) : null
@@ -1274,6 +1298,12 @@ function TwoFactorForm({ endpoints = {}, components, attemptToken, appEnv, testC
 		})
 	});
 }
+// src/focus.ts
+/** True when no element holds the focus, as after the focused one was removed. */
+function isFocusLost() {
+	const active = document.activeElement;
+	return active === null || active === document.body;
+}
 // src/passkey-section.tsx
 const defaultSignInAgainLabel = "Sign in again";
 function defaultSignInAgainMessage(kind) {
@@ -1291,6 +1321,27 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 	const [signInNotice, setSignInNotice] = react.useState(null);
 	const operation = react.useRef(null);
 	const passwordId = react.useId();
+	const confirmationTextId = react.useId();
+	const confirmation = react.useRef(null);
+	const list = react.useRef(null);
+	const trigger = react.useRef(null);
+	const restoreFocus = react.useRef(false);
+	react.useEffect(() => {
+		if (!pending) return;
+		restoreFocus.current = true;
+		confirmation.current?.focus();
+	}, [pending]);
+	react.useEffect(() => {
+		if (pending || busy || !restoreFocus.current) return;
+		restoreFocus.current = false;
+		if (!isFocusLost()) return;
+		if (trigger.current?.isConnected) trigger.current.focus();
+		if (isFocusLost()) list.current?.focus();
+	}, [
+		pending,
+		busy,
+		passkeys
+	]);
 	react.useEffect(() => {
 		operation.current = null;
 		setBusy(null);
@@ -1340,6 +1391,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 		if (operation.current && !operation.current.signal.aborted) return;
 		const controller = new AbortController();
 		operation.current = controller;
+		if (!method) trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const submittedPassword = password;
 		setPassword("");
 		setConfirmationError("");
@@ -1432,13 +1484,17 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 			return;
 		}
 		throwIfAborted(signal);
+		restoreFocus.current = true;
 		setPasskeys((current) => current.filter((item) => item.id !== action.passkey.id));
 		onSuccess?.("Passkey removed.");
 	}
 	const isWebAuthnSupported = typeof window !== "undefined" && !!window.PublicKeyCredential;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardHeader, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardTitle, {
 		className: "flex items-center gap-2",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Key, { className: "h-5 w-5" }), "Passkeys"]
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Key, {
+			"aria-hidden": "true",
+			className: "h-5 w-5"
+		}), "Passkeys"]
 	}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardDescription, { children: "Manage passkeys for passwordless login." })] }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardContent, {
 		className: "space-y-4",
 		children: [
@@ -1450,11 +1506,18 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 				className: "text-sm text-muted-foreground",
 				children: "Loading passkeys..."
 			}) : passkeys.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				ref: list,
+				tabIndex: -1,
 				className: "text-sm text-muted-foreground",
 				children: "No passkeys registered yet."
 			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				ref: list,
+				tabIndex: -1,
+				role: "list",
+				"aria-label": "Passkeys",
 				className: "divide-y rounded-md border",
 				children: passkeys.map((passkey) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+					role: "listitem",
 					className: "flex items-center justify-between gap-3 p-3",
 					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 						className: "font-medium",
@@ -1466,14 +1529,14 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 						type: "button",
 						variant: "ghost",
 						size: "icon",
-						"aria-label": "Delete passkey",
+						"aria-label": `Delete passkey “${passkey.name}”`,
 						disabled: disabled || !!busy || !!pending,
 						onClick: () => void runAction({
 							kind: "remove",
 							passkey,
 							url: deleteUrl(passkey.id)
 						}),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Trash2, {})
+						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Trash2, { "aria-hidden": "true" })
 					})]
 				}, passkey.id))
 			}),
@@ -1497,7 +1560,7 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 					variant: "outline",
 					disabled: disabled || !!busy || !!pending,
 					onClick: () => void runAction({ kind: "register" }),
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Plus, {}), busy === "register" ? "Registering..." : "Add Passkey"]
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(lucide_react.Plus, { "aria-hidden": "true" }), busy === "register" ? "Registering..." : "Add Passkey"]
 				})]
 			}) : null,
 			signInAgain ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
@@ -1514,15 +1577,21 @@ function PasskeySection({ endpoints = {}, components, onSuccess, onError, signIn
 				})] }) : null
 			}) : null,
 			pending ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				ref: confirmation,
+				tabIndex: -1,
 				role: "group",
 				"aria-label": "Confirm your identity",
+				"aria-describedby": confirmationTextId,
 				className: "space-y-3",
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", { children: [
-						"Confirm your identity to ",
-						pending.kind === "remove" ? `remove “${pending.passkey.name}”` : "add a passkey",
-						". Use your password or an existing passkey."
-					] }),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+						id: confirmationTextId,
+						children: [
+							"Confirm your identity to ",
+							pending.kind === "remove" ? `remove “${pending.passkey.name}”` : "add a passkey",
+							". Use your password or an existing passkey."
+						]
+					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "space-y-1",
 						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Label, {
@@ -1768,7 +1837,8 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 				Checkbox ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Checkbox, {
 					id,
 					checked: chosen.has(scope.id),
-					onCheckedChange: (checked) => toggle(scope.id, checked)
+					onCheckedChange: (checked) => toggle(scope.id, checked),
+					"aria-describedby": needers.length > 0 ? noteId : void 0
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 					id,
 					type: "checkbox",
@@ -1961,7 +2031,8 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 								size: 16,
 								style: {
 									flex: "none",
-									marginTop: 2
+									marginTop: 2,
+									...Alert ? {} : { color: "#d97706" }
 								}
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								style: {
@@ -1980,10 +2051,7 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 								style,
 								children: content
 							}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-								style: {
-									...style,
-									color: "#b45309"
-								},
+								style,
 								children: content
 							});
 						})(),
@@ -2107,6 +2175,15 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 		]
 	});
 }
+// src/visually-hidden.ts
+const VISUALLY_HIDDEN = {
+	position: "absolute",
+	width: 1,
+	height: 1,
+	overflow: "hidden",
+	clip: "rect(0 0 0 0)",
+	whiteSpace: "nowrap"
+};
 // src/api-credentials-section.tsx
 /**
 * A person's credentials for apps that use the API: personal API tokens (for
@@ -2117,7 +2194,7 @@ function ScopePicker({ idPrefix, scopes, groups, presets, implications, selected
 * in this component's memory; afterwards only the lists are reloaded, so it is
 * never part of page props or browser history.
 */
-function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, request, onSuccess, onError, layout = "stacked" }) {
+function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, request, onSuccess, onError, layout = "stacked", headingLevel = 3 }) {
 	const { Card, CardContent, CardDescription, CardHeader, CardTitle } = resolveAuthComponents(components);
 	const [index, setIndex] = react.useState(null);
 	const [issued, setIssued] = react.useState([]);
@@ -2180,7 +2257,8 @@ function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, re
 				...current,
 				apps: current.apps.filter((app) => app.id !== id)
 			});
-		}, [])
+		}, []),
+		headingLevel
 	};
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(CardHeader, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardTitle, { children: "API access" }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardDescription, { children: "Connect apps that use the API. Register an OAuth app for apps that sign you in, or create an API token for apps that ask for a key. Each carries only the permissions you choose, and never more than your own access." })] }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardContent, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		style: {
@@ -2256,7 +2334,8 @@ function ApiCredentialsSection({ indexUrl, components, links = [], csrfToken, re
 		]
 	}) })] });
 }
-function TokenSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally }) {
+function TokenSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally, headingLevel }) {
+	const Heading = `h${headingLevel}`;
 	const { Button, Input, Label, RadioGroup } = resolveAuthComponents(components);
 	const [name, setName] = react.useState("");
 	const [scopes, setScopes] = react.useState([]);
@@ -2294,6 +2373,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 		await reload();
 	}
 	const [pending, setPending] = react.useState([]);
+	const [list, keepFocus] = useListFocus(index.tokens);
 	async function revoke(token) {
 		if (pending.includes(token.id)) return;
 		setPending((current) => [...current, token.id]);
@@ -2305,6 +2385,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 			return;
 		}
 		setError(null);
+		keepFocus();
 		removeLocally("tokens", token.id);
 		onSuccess?.("API token revoked.");
 		await reload();
@@ -2317,7 +2398,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 			minWidth: 0
 		},
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: "API tokens" }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Heading, { children: "API tokens" }),
 			index.issue_token_href !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
 				onSubmit: create,
 				style: {
@@ -2389,6 +2470,10 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 				children: error
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				ref: list,
+				tabIndex: -1,
+				role: "list",
+				"aria-label": "API tokens",
 				style: {
 					display: "grid",
 					gap: "0.5rem",
@@ -2411,6 +2496,7 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 						" ",
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 							type: "button",
+							"aria-label": `Revoke ${token.name}`,
 							disabled: pending.includes(token.id),
 							onClick: () => void revoke(token),
 							children: "Revoke"
@@ -2421,7 +2507,8 @@ function TokenSection({ index, components, csrfToken, request, onIssued, reload,
 		]
 	});
 }
-function AppSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally }) {
+function AppSection({ index, components, csrfToken, request, onIssued, reload, onSuccess, onError, removeLocally, headingLevel }) {
+	const Heading = `h${headingLevel}`;
 	const { Button, Input, Label, Textarea, RadioGroup } = resolveAuthComponents(components);
 	const [name, setName] = react.useState("");
 	const [redirects, setRedirects] = react.useState("");
@@ -2455,6 +2542,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 		await reload();
 	}
 	const [pending, setPending] = react.useState([]);
+	const [list, keepFocus] = useListFocus(index.apps);
 	async function remove(app) {
 		if (pending.includes(app.id)) return;
 		setPending((current) => [...current, app.id]);
@@ -2466,6 +2554,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 			return;
 		}
 		setError(null);
+		keepFocus();
 		removeLocally("apps", app.id);
 		onSuccess?.("OAuth app deleted and its tokens revoked.");
 		await reload();
@@ -2478,7 +2567,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 			minWidth: 0
 		},
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", { children: "OAuth apps" }),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Heading, { children: "OAuth apps" }),
 			index.register_app_href !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
 				onSubmit: register,
 				style: {
@@ -2574,6 +2663,10 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 				children: error
 			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				ref: list,
+				tabIndex: -1,
+				role: "list",
+				"aria-label": "OAuth apps",
 				style: {
 					display: "grid",
 					gap: "0.5rem",
@@ -2601,6 +2694,7 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 						" ",
 						/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 							type: "button",
+							"aria-label": `Delete ${app.name}`,
 							disabled: pending.includes(app.id),
 							onClick: () => void remove(app),
 							children: "Delete"
@@ -2610,6 +2704,19 @@ function AppSection({ index, components, csrfToken, request, onIssued, reload, o
 			})
 		]
 	});
+}
+/** After a row is removed with its focused button, moves the focus to the list instead of losing it. */
+function useListFocus(rows) {
+	const list = react.useRef(null);
+	const removed = react.useRef(false);
+	react.useEffect(() => {
+		if (!removed.current) return;
+		removed.current = false;
+		if (isFocusLost()) list.current?.focus();
+	}, [rows]);
+	return [list, () => {
+		removed.current = true;
+	}];
 }
 function IssuedNotice({ issued, components, onDismiss }) {
 	const { Button } = resolveAuthComponents(components);
@@ -2624,7 +2731,6 @@ function IssuedNotice({ issued, components, onDismiss }) {
 		url: issued.client_secret
 	}] : []];
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		role: "status",
 		style: {
 			display: "grid",
 			gap: "0.5rem",
@@ -2632,6 +2738,7 @@ function IssuedNotice({ issued, components, onDismiss }) {
 		},
 		children: [
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+				role: "status",
 				style: { overflowWrap: "anywhere" },
 				children: [issued.kind === "token" ? `API token “${issued.name}” created.` : `OAuth app “${issued.name}” registered.`, " Copy it now: it will not be shown again."]
 			}),
@@ -2665,7 +2772,7 @@ function CopyButton({ text, label, components }) {
 	const [state, setState] = react.useState("idle");
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 		type: "button",
-		"aria-label": `Copy ${label}`,
+		"aria-label": `${state === "copied" ? "Copied" : "Copy"} ${label}`,
 		onClick: async () => {
 			if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
 				setState("failed");
@@ -2679,9 +2786,12 @@ function CopyButton({ text, label, components }) {
 			}
 		},
 		children: state === "copied" ? "Copied" : "Copy"
-	}), state === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+	}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 		role: "status",
-		children: " Copying is unavailable here; select the text and copy it manually."
+		children: [state === "copied" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+			style: VISUALLY_HIDDEN,
+			children: [label, " copied"]
+		}), state === "failed" && " Copying is unavailable here; select the text and copy it manually."]
 	})] });
 }
 /** PT4H → "4 hours", P30D → "30 days", P1Y → "1 year". Unknown shapes are shown as given. */
@@ -3301,14 +3411,6 @@ const DEFAULT_COPY = {
 };
 /** The last stretch before the deadline, when the banner carries `data-ending-soon`. */
 const VIEW_AS_ENDING_SOON_MS = 12e4;
-const VISUALLY_HIDDEN = {
-	position: "absolute",
-	width: 1,
-	height: 1,
-	overflow: "hidden",
-	clip: "rect(0 0 0 0)",
-	whiteSpace: "nowrap"
-};
 function defaultFormatTime(deadline) {
 	return deadline.toLocaleTimeString([], {
 		hour: "numeric",

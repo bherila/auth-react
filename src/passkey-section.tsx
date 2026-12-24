@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 
 import { throwIfAborted } from './abort-utils';
 import { resolveAuthComponents } from './components';
+import { isFocusLost } from './focus';
 import type { AuthComponentInput, AuthEndpointConfig, Passkey } from './types';
 import { confirmPasskey, confirmPasswordForPasskey, FreshSignInRequiredError, getCsrfToken, getDefaultPasskeyName, isAbortError, PasswordConfirmationRequiredError, registerPasskey as createPasskey } from './webauthn-utils';
 
@@ -60,6 +61,28 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
   const [signInNotice, setSignInNotice] = React.useState<string | null>(null);
   const operation = React.useRef<AbortController | null>(null);
   const passwordId = React.useId();
+  const confirmationTextId = React.useId();
+  const confirmation = React.useRef<HTMLDivElement>(null);
+  const list = React.useRef<HTMLDivElement & HTMLParagraphElement>(null);
+  const trigger = React.useRef<HTMLElement | null>(null);
+  const restoreFocus = React.useRef(false);
+
+  // The confirmation opens below the list, away from the button that asked for it.
+  React.useEffect(() => {
+    if (!pending) return;
+    restoreFocus.current = true;
+    confirmation.current?.focus();
+  }, [pending]);
+
+  // Closing it, or removing a passkey, takes the focused button away. Focus the person has
+  // moved elsewhere meanwhile is left alone.
+  React.useEffect(() => {
+    if (pending || busy || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (!isFocusLost()) return;
+    if (trigger.current?.isConnected) trigger.current.focus();
+    if (isFocusLost()) list.current?.focus();
+  }, [pending, busy, passkeys]);
 
   React.useEffect(() => {
     operation.current = null;
@@ -108,6 +131,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
     if (operation.current && !operation.current.signal.aborted) return;
     const controller = new AbortController();
     operation.current = controller;
+    if (!method) trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const submittedPassword = password;
     setPassword('');
     setConfirmationError('');
@@ -191,6 +215,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
     }
 
     throwIfAborted(signal);
+    restoreFocus.current = true;
     setPasskeys((current) => current.filter((item) => item.id !== action.passkey.id));
     onSuccess?.('Passkey removed.');
   }
@@ -201,7 +226,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Key className="h-5 w-5" />
+          <Key aria-hidden="true" className="h-5 w-5" />
           Passkeys
         </CardTitle>
         <CardDescription>Manage passkeys for passwordless login.</CardDescription>
@@ -212,17 +237,17 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading passkeys...</p>
         ) : passkeys.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No passkeys registered yet.</p>
+          <p ref={list} tabIndex={-1} className="text-sm text-muted-foreground">No passkeys registered yet.</p>
         ) : (
-          <div className="divide-y rounded-md border">
+          <div ref={list} tabIndex={-1} role="list" aria-label="Passkeys" className="divide-y rounded-md border">
             {passkeys.map((passkey) => (
-              <div key={passkey.id} className="flex items-center justify-between gap-3 p-3">
+              <div key={passkey.id} role="listitem" className="flex items-center justify-between gap-3 p-3">
                 <div>
                   <div className="font-medium">{passkey.name}</div>
                   <div className="text-sm text-muted-foreground">{new Date(passkey.created_at).toLocaleDateString()}</div>
                 </div>
-                <Button type="button" variant="ghost" size="icon" aria-label="Delete passkey" disabled={disabled || !!busy || !!pending} onClick={() => void runAction({ kind: 'remove', passkey, url: deleteUrl(passkey.id) })}>
-                  <Trash2 />
+                <Button type="button" variant="ghost" size="icon" aria-label={`Delete passkey “${passkey.name}”`} disabled={disabled || !!busy || !!pending} onClick={() => void runAction({ kind: 'remove', passkey, url: deleteUrl(passkey.id) })}>
+                  <Trash2 aria-hidden="true" />
                 </Button>
               </div>
             ))}
@@ -236,7 +261,7 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
               <Input id="passkey-name" value={pendingName} disabled={disabled} onChange={(event) => setPendingName(event.target.value)} placeholder={getDefaultPasskeyName()} />
             </div>
             <Button type="button" className="self-end" variant="outline" disabled={disabled || !!busy || !!pending} onClick={() => void runAction({ kind: 'register' })}>
-              <Plus />
+              <Plus aria-hidden="true" />
               {busy === 'register' ? 'Registering...' : 'Add Passkey'}
             </Button>
           </div>
@@ -252,8 +277,8 @@ export function PasskeySection({ endpoints = {}, components, onSuccess, onError,
           </div>
         ) : null}
         {pending ? (
-          <div role="group" aria-label="Confirm your identity" className="space-y-3">
-            <p>Confirm your identity to {pending.kind === 'remove' ? `remove “${pending.passkey.name}”` : 'add a passkey'}. Use your password or an existing passkey.</p>
+          <div ref={confirmation} tabIndex={-1} role="group" aria-label="Confirm your identity" aria-describedby={confirmationTextId} className="space-y-3">
+            <p id={confirmationTextId}>Confirm your identity to {pending.kind === 'remove' ? `remove “${pending.passkey.name}”` : 'add a passkey'}. Use your password or an existing passkey.</p>
             <div className="space-y-1">
               <Label htmlFor={passwordId}>Current password</Label>
               <Input id={passwordId} type="password" autoComplete="current-password" value={password} disabled={disabled || !!busy} onChange={(event) => setPassword(event.target.value)} />

@@ -332,6 +332,14 @@ export function SignupForm({
   ));
   const [fieldErrors, setFieldErrors] = React.useState<AuthValidationErrors>(errors);
   const [loading, setLoading] = React.useState(false);
+  const form = React.useRef<HTMLFormElement>(null);
+  const refused = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!refused.current) return;
+    refused.current = false;
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [fieldErrors]);
 
   async function onSubmit(event: React.FormEvent) {
     setLoading(true);
@@ -349,6 +357,7 @@ export function SignupForm({
       if (!onSuccess && result.redirect) window.location.href = result.redirect;
     } catch (error: unknown) {
       if (error instanceof AuthRequestError && error.result.errors && typeof error.result.errors === 'object') {
+        refused.current = true;
         setFieldErrors(error.result.errors as AuthValidationErrors);
       }
       onError?.(error instanceof Error ? error.message : 'Signup failed');
@@ -368,13 +377,16 @@ export function SignupForm({
         {description ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
       <CardContent>
-        <form className="space-y-4" method={submitMode === 'native' ? 'POST' : undefined} action={endpoints.signup ?? '/register'} onSubmit={(event) => void onSubmit(event)}>
+        <form ref={form} className="space-y-4" method={submitMode === 'native' ? 'POST' : undefined} action={endpoints.signup ?? '/register'} onSubmit={(event) => void onSubmit(event)}>
           {submitMode === 'native' ? <input type="hidden" name="_token" value={getCsrfToken(endpoints.csrfToken)} /> : null}
           {fields.map((field) => {
             if (field.hiddenWhen?.(values)) return null;
 
             const error = fieldErrors[field.name]?.[0];
             const value = values[field.name];
+            const helpId = `signup-${field.name}-help`;
+            const errorId = `signup-${field.name}-error`;
+            const describedBy = [field.helpText ? helpId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
 
             if (field.type === 'checkbox') {
               return (
@@ -388,11 +400,13 @@ export function SignupForm({
                       checked={Boolean(value)}
                       onChange={(event) => setValue(field.name, event.target.checked)}
                       required={field.required}
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={describedBy}
                     />
                     <span>{field.label}</span>
                   </label>
-                  {field.helpText ? <p className="text-xs text-muted-foreground">{field.helpText}</p> : null}
-                  {error ? <p className="text-sm text-destructive">{error}</p> : null}
+                  {field.helpText ? <p id={helpId} className="text-xs text-muted-foreground">{field.helpText}</p> : null}
+                  {error ? <p id={errorId} className="text-sm text-destructive">{error}</p> : null}
                 </div>
               );
             }
@@ -413,11 +427,12 @@ export function SignupForm({
                   inputMode={field.inputMode}
                   className={field.className}
                   aria-invalid={Boolean(error)}
+                  aria-describedby={describedBy}
                   value={String(value ?? '')}
                   onChange={(event) => setValue(field.name, event.target.value)}
                 />
-                {field.helpText ? <p className="text-xs text-muted-foreground">{field.helpText}</p> : null}
-                {error ? <p className="text-sm text-destructive">{error}</p> : null}
+                {field.helpText ? <p id={helpId} className="text-xs text-muted-foreground">{field.helpText}</p> : null}
+                {error ? <p id={errorId} className="text-sm text-destructive">{error}</p> : null}
               </div>
             );
           })}
@@ -528,8 +543,8 @@ export function ResetPasswordForm({
       </div>
       <div className="space-y-1">
         <Label htmlFor={idPrefix}>{passwordLabel}</Label>
-        <Input id={idPrefix} type="password" autoComplete="new-password" minLength={minPasswordLength} required value={password} onChange={(event) => setPassword(event.target.value)} />
-        {passwordHelpText ? <p className="text-xs text-muted-foreground">{passwordHelpText}</p> : null}
+        <Input id={idPrefix} aria-describedby={passwordHelpText ? `${idPrefix}-help` : undefined} type="password" autoComplete="new-password" minLength={minPasswordLength} required value={password} onChange={(event) => setPassword(event.target.value)} />
+        {passwordHelpText ? <p id={`${idPrefix}-help`} className="text-xs text-muted-foreground">{passwordHelpText}</p> : null}
       </div>
       <div className="space-y-1">
         <Label htmlFor={`${idPrefix}-confirmation`}>{passwordConfirmationLabel}</Label>

@@ -71,6 +71,8 @@ export interface AuthCheckboxComponentProps {
   id: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /** The id of a note about this choice. Pass it to the element with the checkbox role. */
+  'aria-describedby'?: string;
 }
 /** A small inline label, e.g. a design-system `Badge`. */
 export type AuthBadgeComponentProps = React.HTMLAttributes<HTMLSpanElement>;
@@ -553,6 +555,8 @@ export interface ApiCredentialsSectionProps {
    * narrower containers stack them.
    */
   layout?: 'stacked' | 'columns';
+  /** The level of the "API tokens" and "OAuth apps" headings, to fit the page's outline. Defaults to 3. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6;
 }
 /**
  * A person's credentials for apps that use the API: personal API tokens (for
@@ -563,7 +567,7 @@ export interface ApiCredentialsSectionProps {
  * in this component's memory; afterwards only the lists are reloaded, so it is
  * never part of page props or browser history.
  */
-export declare function ApiCredentialsSection({ indexUrl, components, links, csrfToken, request, onSuccess, onError, layout }: ApiCredentialsSectionProps): React.JSX.Element;
+export declare function ApiCredentialsSection({ indexUrl, components, links, csrfToken, request, onSuccess, onError, layout, headingLevel }: ApiCredentialsSectionProps): React.JSX.Element;
 /** PT4H → "4 hours", P30D → "30 days", P1Y → "1 year". Unknown shapes are shown as given. */
 export declare function describeDuration(spec: string): string;
 /**

@@ -3,6 +3,23 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
+## Unreleased
+
+Accessibility fixes. Tests that find these buttons by their exact accessible name need the new one;
+the visible text is unchanged.
+
+- `ApiCredentialsSection`: "Revoke" and "Delete" name their token or app ("Revoke Laptop"). A copied
+  value is announced, and a new secret is no longer part of an announced region. After a removal the
+  focus moves to the list instead of being lost. New `headingLevel` prop (default 3).
+- `PasskeySection`: "Delete passkey" names the passkey. The focus moves to the identity confirmation
+  when it opens, back to the button when it closes, and to the list after a removal.
+- `PasskeyLoginButton` announces its own error message (`role="alert"`).
+- `SignupForm` and `ResetPasswordForm` tie help text to the field, and `SignupForm` ties errors too
+  and focuses the first refused field.
+- `ScopePicker` passes `aria-describedby` to an injected `Checkbox` for the "needed by" note. Pass it
+  on to the element with the checkbox role. The built-in warning uses the page's text color, because
+  its amber was too faint on dark backgrounds; the icon stays amber.
+
 ## 0.11.1
 
 - Passkey sign-in ignores a server `redirect` that is not an http(s) URL or relative to the

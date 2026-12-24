@@ -137,7 +137,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
     const row = (
       <label key={scope.id} htmlFor={id} style={grouped ? { ...touchRow, cursor: 'pointer' } : { overflowWrap: 'anywhere' }}>
         {Checkbox ? (
-          <Checkbox id={id} checked={chosen.has(scope.id)} onCheckedChange={(checked) => toggle(scope.id, checked)} />
+          <Checkbox id={id} checked={chosen.has(scope.id)} onCheckedChange={(checked) => toggle(scope.id, checked)} aria-describedby={needers.length > 0 ? noteId : undefined} />
         ) : (
           <input
             id={id}
@@ -241,7 +241,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
               (() => {
                 const content = (
                   <>
-                    <TriangleAlert aria-hidden="true" size={16} style={{ flex: 'none', marginTop: 2 }} />
+                    <TriangleAlert aria-hidden="true" size={16} style={{ flex: 'none', marginTop: 2, ...(Alert ? {} : { color: '#d97706' }) }} />
                     <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{warning}</span>
                   </>
                 );
@@ -250,7 +250,7 @@ export function ScopePicker({ idPrefix, scopes, groups, presets, implications, s
                 return Alert ? (
                   <Alert style={style}>{content}</Alert>
                 ) : (
-                  <p style={{ ...style, color: '#b45309' }}>{content}</p>
+                  <p style={style}>{content}</p>
                 );
               })()}
             <label htmlFor={parentId} style={{ ...touchRow, cursor: 'pointer' }}>
