@@ -1,0 +1,44 @@
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      frontend-compatible:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    # The build toolchain is qualified as a set: see "Development toolchain" in README.md.
+    # Requalify the build output before changing any of these. `update-types` keeps security updates for them on.
+    ignore:
+      # scripts/check-toolchain.mjs also allows this one compiler version.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # Pinned with rolldown-plugin-dts in pnpm-workspace.yaml.
+      - dependency-name: tsdown
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+      # pnpm-workspace.yaml overrides the version, so a bump here changes nothing.
+      - dependency-name: esbuild
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - '*'
