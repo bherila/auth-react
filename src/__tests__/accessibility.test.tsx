@@ -144,7 +144,8 @@ describe('PasskeySection accessibility', () => {
     render(<PasskeySection components={components} />);
     const button = await remove('Laptop');
     const group = await screen.findByRole('group', { name: 'Confirm your identity' });
-    expect(document.activeElement).toBe(group);
+    // The focus moves in an effect, which can run just after the group appears.
+    await waitFor(() => expect(document.activeElement).toBe(group));
     expect(described(group)).toContain('remove “Laptop”');
     const cancel = within(group).getByRole('button', { name: 'Cancel' });
     cancel.focus();
@@ -190,7 +191,7 @@ it('ties sign-up errors and help to their fields and focuses the first refused o
   expect(described(screen.getByLabelText('Terms'))).toBe('Required.');
   expect(screen.getByLabelText('Terms').getAttribute('aria-invalid')).toBe('true');
   expect(screen.getByLabelText('Name').hasAttribute('aria-describedby')).toBe(false);
-  expect(document.activeElement).toBe(screen.getByLabelText('Email'));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Email')));
 });
 
 it('ties the password help to the reset field', () => {
