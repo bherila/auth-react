@@ -3,7 +3,7 @@
 Notable changes to `bwh-auth`. Earlier releases are described in the README's version sections
 and on the GitHub releases page.
 
-## Unreleased
+## 0.12.0
 
 Accessibility fixes. Tests that find these buttons by their exact accessible name need the new one;
 the visible text is unchanged.
