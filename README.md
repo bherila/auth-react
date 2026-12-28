@@ -1,5 +1,13 @@
 # bwh-auth
 
+> **Development has moved to [bherila/ui](https://github.com/bherila/ui/tree/main/packages/auth).**
+> The npm package and import name remain `bwh-auth`. Find releases starting with
+> [0.13.0](https://github.com/bherila/ui/releases/tag/bwh-auth-v0.13.0) in the new repository.
+> Please [report issues there](https://github.com/bherila/ui/issues).
+>
+> This repository preserves the source, tags and downloads through 0.12.0
+> so existing lockfiles can still install those versions.
+
 Shared headless React auth components for BWH applications.
 
 This package owns auth-specific React behavior and browser helpers. It does not import
@@ -707,44 +715,6 @@ for account binding, expiry, MFA policy and authorization. Removal policy is unc
 CI retains generated tarballs before asserting dist reproducibility, so a source
 change can regenerate its committed bundles in hosted CI without relaxing the
 required drift or packed-consumer gates.
-
-## Releasing
-
-Prepare a release from this package directory:
-
-```sh
-pnpm release
-```
-
-The release script:
-
-- requires a clean git working tree
-- bumps `package.json` version, defaulting to `patch`
-- runs `pnpm install --lockfile-only`
-- runs typecheck and build
-- creates `release/bwh-auth-VERSION.tgz`
-- commits the version bump
-- creates and pushes a signed tag like `bwh-auth-v0.1.1`
-
-The release workflow requires a verified signature on the tag and that the tagged
-commit is on `main`. One job without write access builds, packs and verifies the
-tarball. A second job publishes that same tarball to npm through the trusted publisher,
-and a third creates a GitHub Release with it as a secondary artifact. The tag must match
-the `package.json` version. If a later job fails, re-run only the failed jobs.
-
-npm's trusted publisher is bound to the workflow filename `release.yml` and the `prod`
-environment, so changing either also needs a change on npmjs.com. The publish job pins an
-exact Node version for its bundled npm; update both version numbers there together.
-
-Version bump options:
-
-```sh
-pnpm release patch
-pnpm release minor
-pnpm release major
-pnpm release --version=0.2.0
-pnpm release --dry-run
-```
 
 ### Invitation tree
 
